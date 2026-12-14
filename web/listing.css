@@ -1,0 +1,21 @@
+.listing-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.listing-fields .image-drop { min-height: 8rem; margin-bottom: 1rem; }
+.listing-photos, .gallery-thumbnails {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+  gap: .65rem;
+  padding: 0;
+  margin: .75rem 0 1rem;
+  list-style: none;
+}
+.listing-photos li { display: grid; align-content: start; gap: .25rem; font-size: .8rem; }
+.listing-photos img, .gallery-thumbnails img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+.gallery-thumbnails button { padding: 2px; background: transparent; border: 2px solid transparent; border-radius: 8px; }
+.gallery-thumbnails button[aria-pressed="true"] { border-color: currentColor; }
+.product-gallery { min-width: 0; }
+.product-gallery .detail-photo { display: grid; place-items: center; }
+.listing-variant { margin-bottom: .75rem; padding-bottom: .75rem; }
+.listing-card-type { display: block; font-size: .8rem; color: var(--muted); }
+.rental-period { display: grid; gap: .15rem; font-size: .86rem; }
+.rental-period span { display: block; }
+.rental-choices { margin: 1rem 0; }
