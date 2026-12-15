@@ -1,0 +1,54 @@
+.brand-logo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 11px;
+  color: var(--green);
+}
+
+.brand-logo img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.brand-wordmark {
+  display: grid;
+  gap: 3px;
+  font-size: 25px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.brand-wordmark small {
+  color: #426452;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.footer-main .brand-logo img {
+  width: 40px;
+  height: 40px;
+}
+
+.footer-main .brand-wordmark {
+  font-size: 23px;
+}
+
+@media (max-width: 600px) {
+  .header-main .brand-logo {
+    gap: 8px;
+  }
+
+  .header-main .brand-logo img {
+    width: 36px;
+    height: 36px;
+  }
+
+  .header-main .brand-wordmark {
+    font-size: 21px;
+  }
+}
