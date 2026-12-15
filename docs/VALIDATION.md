@@ -6,11 +6,11 @@ Completed checks:
 
 - ESLint: passed
 - unit tests: 41/41 passed
-- SQL-backed integration checks: 34/34 passed, including photo galleries, variant retirement, mixed-cart shipping, service completion, and access to paid download versions
+- SQL-backed integration checks: 35/35 passed, including duration pricing, concurrent rental holds, late-payment handling, galleries, service completion, and paid downloads
 - TypeScript and Vite production build: passed
 - npm production dependency audit after security updates: 0 vulnerabilities
-- local database: all eight migrations applied to `LacuponeraDigitalDev`
+- local database: all nine migrations applied to `LacuponeraDigitalDev`
 - demo catalog: seeded successfully
-- live health endpoint: HTTP 200 with Microsoft SQL Server in development mode
+- built app smoke checks: health and rental catalog endpoints both responded successfully against local Microsoft SQL Server
 
-The final retained integration database is recorded in the ignored `test-results/integration.json` file. Production verification remains environment-specific until the SmarterASP.NET SQL credentials and final HTTPS domain are supplied.
+The final retained integration database is recorded in the ignored `test-results/integration.json` file. Production website health and hosting configuration are verified separately.

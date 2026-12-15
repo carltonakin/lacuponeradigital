@@ -44,7 +44,7 @@ Do not run the development seed against production.
 ## Activation and verification
 
 1. Deploy the built project.
-2. Confirm `runtime/node.exe`, `server.cjs`, `server-build`, `dist`, `web.config`, and production dependencies are present.
+2. Confirm `runtime/node.exe`, `runtime/server/index.js`, `runtime/node_modules`, `server.cjs`, `dist`, and `web.config` are present.
 3. Configure the application-pool environment.
 4. Recycle the application pool.
 5. Open `https://your-production-domain.example/api/health` and confirm HTTP 200 with `database: "Microsoft SQL Server"` and `mode: "production"`.
