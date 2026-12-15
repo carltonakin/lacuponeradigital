@@ -1,18 +1,22 @@
 import {rentalUnit, statusLabel, t} from './i18n';
 import {HostPaymentSettings,VendorPaymentSettings} from './PaymentSettings';
-import {useState,useEffect,type FormEvent} from 'react';
+import {lazy,Suspense,useState,useEffect,type FormEvent} from 'react';
 import {Store,Package,LayoutDashboard,ShoppingBag,Wallet,Settings,Plus,ArrowUpRight,ArrowRight,CheckCircle2,Download,Upload,Save,X,ShieldCheck,Users,Activity,Palette,ChevronRight,Copy,RefreshCw} from 'lucide-react';
 import {api,money} from './api';
 import {useProductDraft} from './useProductDraft';
 import {ShippingZones,FinanceRecovery,DomainControls,ItemFulfillment} from './Recovery';
 import {useShop,Link,Field,ErrorBox,Empty} from './App';
+import {ListingMediaEditor} from './ListingMediaEditor';
+import {type GalleryMedia} from '../shared/website-model';
+import {categoryTitle} from './website-view';
+const WebsiteAdmin=lazy(()=>import('./WebsiteAdmin').then(module=>({default:module.WebsiteAdmin})));
 export function Workspace({kind}:{kind:string}){
  const shop=useShop(),[data,setData]=useState<any>(null),[error,setError]=useState(''),[tab,setTab]=useState('Overview'),[editing,setEditing]=useState<any>(null),[importing,setImporting]=useState(false);
  const admin=kind==='admin';async function reload(){setData(await api(`/${kind}/dashboard`));}useEffect(()=>{setData(null);setTab('Overview');reload().catch(e=>setError(e.message));},[kind,shop.user?.id]);
  async function action(path:string,body:any,method='POST'){setError('');try{const r=await api(path,body,method);await reload();shop.notify(t("Changes saved"));return r;}catch(e:any){setError(e.message);throw e;}}
  if(!shop.user)return <div className="container page"><Empty title={admin?t("Your host workspace."):t("Your store, all together.")}><p>{t("Sign in with your")} {admin?t("host"):t("seller")} {t("account to continue.")}</p><Link className="btn" to="/account">{t("Sign in")} <ArrowRight size={16}/></Link></Empty></div>;
  if(!data)return <div className="container page"><ErrorBox error={error}/>{error&&<Link className="btn" to={admin?'/account':'/sell'}>{admin?t("Switch account"):t("Start your store application")}</Link>}</div>;
- const tabs=admin?[['Overview',LayoutDashboard],['Vendors',Users],['Products',Package],['Orders',ShoppingBag],['Returns',RefreshCw],['Payments',Wallet],['Settings',Settings],['Activity',Activity]]:[['Overview',LayoutDashboard],['Products',Package],['Orders',ShoppingBag],['Returns',RefreshCw],['Store design',Palette],['Finances',Wallet],...(['owner','manager','finance'].includes(data.vendor.memberRole)?[['Payments',Wallet]]:[]),['Setup',Settings]];
+ const tabs=admin?[['Overview',LayoutDashboard],['Vendors',Users],['Products',Package],['Orders',ShoppingBag],['Returns',RefreshCw],['Payments',Wallet],['Settings',Settings],...(shop.user.role==='host_admin'?[['Website design',Palette]]:[]),['Activity',Activity]]:[['Overview',LayoutDashboard],['Products',Package],['Orders',ShoppingBag],['Returns',RefreshCw],['Store design',Palette],['Finances',Wallet],...(['owner','manager','finance'].includes(data.vendor.memberRole)?[['Payments',Wallet]]:[]),['Setup',Settings]];
  const paid=data.orders.filter((o:any)=>o.paymentState==='paid'),currency=shop.currency;
  const gross=paid.filter((o:any)=>o.currency===currency).reduce((n:number,o:any)=>n+Number(o.snapshot.total),0);
  const fee=data.ledger.filter((l:any)=>l.currency===currency&&l.account==='host_commission').reduce((n:number,l:any)=>n-Number(l.amount),0);
@@ -29,11 +33,12 @@ export function Workspace({kind}:{kind:string}){
  {tab==='Vendors'&&<><Invite action={action}/><div className="panel table-wrap"><table><thead><tr><th>{t("Store")}</th><th>{t("Country")}</th><th>{t("Approval")}</th><th>{t("Payment ready")}</th><th>{t("Review")}</th></tr></thead><tbody>{data.vendors.map((v:any)=><tr key={v.id}><td><strong>{v.name}</strong><small className="block">/store/{v.slug}</small></td><td>{v.country||'—'}</td><td><span className={`status ${v.status}`}>{v.status.replaceAll('_',' ')}</span></td><td>{v.paymentEligible?t("Eligible"):t("Setup needed")}</td><td><select aria-label={t("Review {0}",v.name)} value="" onChange={e=>{const status=e.target.value;if(!status)return;const feedback=status==='approved'?'Approved':prompt('Reason or requested changes');if(feedback)action(`/admin/vendors/${v.id}/review`,{status,feedback,trusted:!!v.trusted}).catch(()=>{});}}><option value="">{t("Choose action")}</option><option value="approved">{t("Approve")}</option><option value="changes_requested">{t("Request changes")}</option><option value="rejected">{t("Reject")}</option><option value="suspended">{t("Suspend sales")}</option></select></td></tr>)}</tbody></table></div></>}
  {tab==='Payments'&&(admin?<><HostPaymentSettings action={action}/><FinanceRecovery action={action}/><div className="panel"><h2>{t("Background processing")}</h2>{data.jobs.map((j:any)=><p key={j.type+'-'+j.state}>{j.type}: {j.count} {j.state}</p>)}{!data.jobs.length&&<p className="muted">{t("No queued messages.")}</p>}</div></>:<VendorPaymentSettings action={action}/>)}
  {tab==='Settings'&&<><DomainControls domains={data.domains} action={action}/><AdminSettings data={data} action={action}/></>}
+ {tab==='Website design'&&shop.user.role==='host_admin'&&<Suspense fallback={<p>{t('Loading website editor…')}</p>}><WebsiteAdmin productPath={data.products.find((product:any)=>product.status==='published')?.id ? '/product/'+data.products.find((product:any)=>product.status==='published').id : undefined} storePath={data.vendors.find((vendor:any)=>vendor.status==='approved')?.slug ? '/store/'+data.vendors.find((vendor:any)=>vendor.status==='approved').slug : undefined}/></Suspense>}
  {tab==='Activity'&&<div className="panel"><h2>{t("Every important change, recorded.")}</h2>{data.audit.map((a:any,i:number)=><div className="activity-row" key={i}><span><Activity size={15}/>{a.action}</span><small>{a.resourceId}</small><time>{new Date(a.createdAt).toLocaleString()}</time></div>)}{!data.audit.length&&<p className="muted">{t("The activity history is ready for your first change.")}</p>}</div>}
  </div>{editing&&<ProductEditor product={editing} onClose={()=>setEditing(null)} onSaved={async()=>{setEditing(null);await reload();}}/>}{importing&&<ImportPanel onClose={()=>setImporting(false)} onSaved={reload}/>}</div>;
 }
 type CatalogItem = {
-  id: string; name: string; image?: string; vendorName?: string; status: string; currency: string;
+  id: string; name: string; image?: string; cover?: string; vendorName?: string; status: string; currency: string;
   variants: {sku: string; available: number; price: string}[];
 };
 
@@ -64,7 +69,7 @@ function CatalogItems({items, admin, canModerate, action, onEdit, onImport}: Cat
         <tbody>{visible.map(item => <tr key={item.id}>
           <td>
             <div className="table-product">
-              <img src={item.image || '/logo.svg'} alt=""/>
+              <img src={item.cover || item.image || '/logo.svg'} alt=""/>
               <div><strong>{item.name}</strong><small>{admin ? item.vendorName : item.variants[0]?.sku}</small></div>
             </div>
           </td>
@@ -106,16 +111,20 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
   const key = `sw_draft_${shop.user.id}_${product.id || 'new'}`;
   const [draft, setDraft] = useState<any>(() => JSON.parse(localStorage.getItem(key) || 'null') || {
     name: product.name || '', description: product.description || '', category: product.category || shop.categories[0]?.slug || 'home',
-    currency: product.currency || shop.currency, image: product.image || '', images: product.images,
+    currency: product.currency || shop.currency, image: product.image || '', images: product.images, media: product.media,
     itemType: product.itemType || 'physical', status: product.status || 'draft', version: product.version,
     data: product.data || {}, variants: product.variants?.map((variant:any)=>({...variant,labelEs:product.data?.translations?.es?.variantLabels?.[variant.sku]||''})) || [{sku: '', label: 'Default', price: '', stock: 0}]
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [galleryBusy, setGalleryBusy] = useState(false);
   const [estimate, setEstimate] = useState<any>(null);
   const sync = useProductDraft(product.id || 'new', draft, setDraft);
   const type = draft.itemType || product.itemType || 'physical';
-  const images: string[] = draft.images ?? (draft.image ? [draft.image] : []);
+  const media: GalleryMedia[] = draft.media ?? (draft.images ?? (draft.image ? [draft.image] : [])).map((path: string, position: number) => ({
+    id: path, storageKey: path, mediaType: 'image', position, isCover: position === 0, altText: {}, caption: {}
+  }));
+  const images = media.filter(item => item.mediaType === 'image').map(item => item.storageKey);
   const firstPrice = draft.variants[0]?.price;
   const rental = draft.data.rental || {unit: 'day', minDuration: 1, maxDuration: 30};
   const spanishCopy = draft.data.translations?.es || {};
@@ -138,29 +147,10 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
       variants: current.variants.map((variant: any, i: number) => i === index ? {...variant, ...values} : variant)
     }));
   }
-  function updateGallery(paths: string[]) {
-    setDraft((current: any) => ({...current, image: paths[0] || '', images: paths}));
-  }
   function removeVariant(index: number) {
     const variantId = draft.variants[index].id;
     setDraft({...draft, variants: draft.variants.filter((_: unknown, i: number) => i !== index),
       removeVariantIds: [...(draft.removeVariantIds || []), ...(variantId ? [variantId] : [])]});
-  }
-  async function uploadImages(files: File[]) {
-    if (!files.length || busy) return;
-    if (images.length + files.length > 12) return setError(t("Add up to 12 listing photos."));
-    setBusy(true);
-    setError('');
-    const paths = [...images];
-    try {
-      for (const file of files) {
-        const form = new FormData();
-        form.set('file', file);
-        const result = await api('/vendor/media', form);
-        paths.push(result.path);
-      }
-    } catch (error) {setError((error as Error).message);}
-    finally {updateGallery(paths); setBusy(false);}
   }
   async function uploadDigital(index: number, file: File) {
     setBusy(true);
@@ -175,13 +165,14 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (galleryBusy) return;
     setBusy(true);
     setError('');
     try {
       const variants = draft.variants.map((variant: any) => ({
         ...variant, regularPrice: variant.regularPrice || undefined, image: variant.image || undefined
       }));
-      const payload = {...draft, images, image: images[0] || '', itemType: type, data: {...draft.data, ...(type === 'rental' ? {rental} : {}), translations: {es: {...spanishCopy, variantLabels: Object.fromEntries(variants.flatMap((variant:any) => (variant.labelEs ?? spanishCopy.variantLabels?.[variant.sku])?.trim() ? [[variant.sku.trim(), (variant.labelEs ?? spanishCopy.variantLabels[variant.sku]).trim()]] : []))}}}, variants};
+      const payload = {...draft, media, images: undefined, image: undefined, itemType: type, data: {...draft.data, ...(type === 'rental' ? {rental} : {}), translations: {es: {...spanishCopy, variantLabels: Object.fromEntries(variants.flatMap((variant:any) => (variant.labelEs ?? spanishCopy.variantLabels?.[variant.sku])?.trim() ? [[variant.sku.trim(), (variant.labelEs ?? spanishCopy.variantLabels[variant.sku]).trim()]] : []))}}}, variants};
       await api(`/vendor/products${product.id ? `/${product.id}` : ''}`, payload, product.id ? 'PUT' : 'POST');
       await sync.clear();
       localStorage.removeItem(key);
@@ -191,10 +182,10 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
     finally {setBusy(false);}
   }
 
-  return <div className="modal-backdrop" onClick={e => {if (e.target === e.currentTarget && !busy) onClose();}}>
+  return <div className="modal-backdrop" onClick={e => {if (e.target === e.currentTarget && !busy && !galleryBusy) onClose();}}>
     <section className="modal product-editor" role="dialog" aria-modal="true" aria-labelledby="product-editor-title">
       <div className="modal-heading"><h2 id="product-editor-title">{product.id ? t("Edit listing") : t("Add a listing")}</h2>
-        <button aria-label={t("Close listing editor")} onClick={onClose} disabled={busy}><X/></button></div>
+        <button aria-label={t("Close listing editor")} onClick={onClose} disabled={busy || galleryBusy}><X/></button></div>
       <div className="draft-note"><CheckCircle2 size={14}/> {sync.message}</div>
       <ErrorBox error={error}/>
       <form onSubmit={submit}><fieldset className="listing-fields" disabled={busy}>
@@ -222,7 +213,7 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
               </div>
             </div>}
             <div className="field-pair">
-              <label className="field"><span>{t("Category")}</span><select value={draft.category} onChange={e => update('category', e.target.value)}>{shop.categories.map((c: any) => <option key={c.slug} value={c.slug}>{t(c.name)}</option>)}</select></label>
+              <label className="field"><span>{t("Category")}</span><select value={draft.category} onChange={e => update('category', e.target.value)}>{shop.categories.map((c: any) => <option key={c.slug} value={c.slug}>{categoryTitle(c)}</option>)}</select></label>
               <Field label={t("Currency")} pattern="[A-Z]{3}" value={draft.currency} onChange={(e: any) => update('currency', e.target.value)} required/>
             </div>
             {(type === 'service' || type === 'physical') && <Field label={type === 'service' ? t("Scheduling timeframe") : t("Processing time")} value={draft.data.processingTime || ''} onChange={(e: any) => update('data', {...draft.data, processingTime: e.target.value})}/>}
@@ -230,16 +221,10 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
             <label className="field"><span>{type === 'physical' ? t("Return policy") : t("Refund policy")}</span><textarea value={draft.data.returnPolicy || ''} onChange={e => update('data', {...draft.data, returnPolicy: e.target.value})}/></label>
           </div>
           <div>
-            <h3>{t("Photos")}</h3>
-            <label className="image-drop" onDragOver={e => e.preventDefault()} onDrop={e => {e.preventDefault(); void uploadImages(Array.from(e.dataTransfer.files));}}>
-              <Upload size={26}/><strong>{t("Add listing photos")}</strong><small>{t("Up to 12 JPEG, PNG or WebP photos, 6 MB each")}</small>
-              <input type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label={t("Upload listing photos")} onChange={e => {void uploadImages(Array.from(e.target.files || [])); e.target.value = '';}}/>
-            </label>
-            {images.length > 0 && <ol className="listing-photos">{images.map((src, index) => <li key={src}>
-              <img src={src} alt={t("Listing photo {0}",index + 1)}/>
-              {index === 0 ? <span>{t("Cover photo")}</span> : <button type="button" className="text-link" onClick={() => updateGallery([src, ...images.filter(path => path !== src)])}>{t("Make cover")}</button>}
-              <button type="button" className="text-link" aria-label={t("Remove photo {0}",index + 1)} onClick={() => updateGallery(images.filter(path => path !== src))}>{t("Remove")}</button>
-            </li>)}</ol>}
+            <ListingMediaEditor items={media} onBusy={setGalleryBusy} onChange={(next, replaced) => setDraft((current: any) => ({
+              ...current, media: next,
+              variants: replaced ? current.variants.map((variant: any) => variant.image === replaced.from ? {...variant, image: replaced.to} : variant) : current.variants
+            }))}/>
             <label className="field"><span>{t("Publication")}</span><select value={draft.status} onChange={e => update('status', e.target.value)}>
               <option value="draft">{t("Draft")}</option><option value="pending_review">{t("Pending review")}</option><option value="published">{t("Publish / submit for review")}</option><option value="archived">{t("Archive")}</option>
             </select></label>
@@ -276,7 +261,7 @@ function ProductEditor({product, onClose, onSaved}: {product: any; onClose: () =
         }])}><Plus size={15}/> {t("Add variant")}</button>
         {estimate && <p className="test-note">{t("Estimated earnings for the first variant before processing fees:")} {money(estimate.earnings, estimate.currency)}.</p>}
         <div className="modal-footer"><button type="button" className="btn secondary" onClick={onClose}>{t("Close")}</button>
-          <button className="btn"><Save size={16}/>{busy ? t("Working…") : t("Save listing")}</button></div>
+          <button className="btn" disabled={galleryBusy}><Save size={16}/>{busy ? t("Working…") : t("Save listing")}</button></div>
       </fieldset></form>
     </section>
   </div>;
@@ -288,4 +273,4 @@ function Invite({action}:{action:any}){const [email,setEmail]=useState(''),[link
 function AdminSettings({data,action}:{data:any;action:any}){const shop=useShop();return <><form className="panel" onSubmit={async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));await action('/admin/commissions',{vendorId:f.vendorId||null,category:f.category||null,bps:Math.round(Number(f.rate)*100)}).catch(()=>{});}}><h2>{t("A clear commission policy.")}</h2><p className="muted">{t("Precedence: vendor + category, vendor, category, global. Changes apply to future orders.")}</p><div className="field-pair"><label className="field"><span>{t("Store")}</span><select name="vendorId"><option value="">{t("All stores")}</option>{data.vendors.map((v:any)=><option value={v.id} key={v.id}>{v.name}</option>)}</select></label><label className="field"><span>{t("Category")}</span><select name="category"><option value="">{t("All categories")}</option>{shop.categories.map((c:any)=><option value={c.slug} key={c.slug}>{t(c.name)}</option>)}</select></label></div><Field label={t("Commission percent")} name="rate" type="number" min="0" max="100" step="0.01" defaultValue="10" required/><button className="btn">{t("Save versioned rule")}</button><table><thead><tr><th>{t("Scope")}</th><th>{t("Category")}</th><th>{t("Rate")}</th><th>{t("Version")}</th></tr></thead><tbody>{data.rules.map((r:any)=><tr key={r.id}><td>{data.vendors.find((v:any)=>v.id===r.vendorId)?.name||t("Global")}</td><td>{r.category||t("All")}</td><td>{r.bps/100}%</td><td>{r.version}</td></tr>)}</tbody></table></form><form className="panel" onSubmit={async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));await action('/admin/coupons',{code:String(f.code).toUpperCase(),bps:Math.round(Number(f.percent)*100),maxUses:Number(f.maxUses)||null,vendorId:null,endsAt:f.endsAt?new Date(String(f.endsAt)).toISOString():null}).catch(()=>{});}}><h2>{t("A little extra incentive.")}</h2><div className="field-pair"><Field label={t("Discount code")} name="code" required pattern="[A-Za-z0-9_-]{3,40}"/><Field label={t("Discount percent")} name="percent" type="number" min="1" max="100" required/><Field label={t("Maximum uses")} name="maxUses" type="number" min="1"/><Field label={t("Ends at")} name="endsAt" type="datetime-local"/></div><button className="btn secondary">{t("Create discount code")}</button></form><BannerForm action={action}/><ExtraAdminSettings data={data} action={action}/><div className="panel"><h2>{t("Production readiness")}</h2><span className={`status ${data.launchReady?'approved':''}`}>{data.launchReady?t("Policy prerequisites configured"):t("External setup required")}</span><p>{t("Confirm the operating country, seller countries, legal payment model, commission policy, taxes, seller capabilities, webhook delivery, email delivery, DNS, and certificates before accepting live money.")}</p></div></>;}
 function BannerForm({action}:{action:any}){return <form className="panel" onSubmit={async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));await action('/admin/banners',{...f,mobileImage:f.mobileImage||f.image,startsAt:f.startsAt?new Date(String(f.startsAt)).toISOString():null,endsAt:f.endsAt?new Date(String(f.endsAt)).toISOString():null}).catch(()=>{});}}><h2>{t("Put a good find in the spotlight.")}</h2><Field label={t("Banner title")} name="title" required maxLength={180}/><Field label={t("Desktop image URL (uploaded media or approved image host)")} name="image" required/><Field label={t("Mobile image URL (optional)")} name="mobileImage"/><Field label={t("Image alt text")} name="alt" required/><Field label={t("Destination path")} name="href" required placeholder="/shop?category=home"/><div className="field-pair"><Field label={t("Starts at")} type="datetime-local" name="startsAt"/><Field label={t("Ends at")} type="datetime-local" name="endsAt"/></div><button className="btn secondary">{t("Schedule banner")}</button></form>;}
 function StaffForm({action}:{action:any}){return <form className="panel" onSubmit={async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));await action('/vendor/members',f).catch(()=>{});}}><h2>{t("A good team makes the difference.")}</h2><p className="muted">{t("The store owner can give a verified account a specific role. Catalog staff cannot view customer or financial records.")}</p><div className="field-pair"><Field name="email" label={t("Staff email")} type="email" required/><label className="field"><span>{t("Store role")}</span><select name="role"><option value="catalog">{t("Products & inventory")}</option><option value="fulfillment">{t("Orders & fulfillment")}</option><option value="finance">{t("Finance & statements")}</option><option value="manager">{t("Store manager")}</option></select></label></div><button className="btn secondary">{t("Save staff access")}</button></form>;}
-function ExtraAdminSettings({data,action}:{data:any;action:any}){const [products,setProducts]=useState<any[]>([]),[search,setSearch]=useState('');useEffect(()=>{const timer=setTimeout(()=>api('/products?q='+encodeURIComponent(search)).then(r=>setProducts(r.items)).catch(()=>{}),200);return()=>clearTimeout(timer);},[search]);return <><div className="panel"><h2>{t("New checkout availability")}</h2><p className="muted">{t("Disabling checkout leaves historical webhooks, refunds, and reconciliation running. Configuration values remain on the server.")}</p>{data.providers.filter((p:any)=>p.id!=='woopayments').map((p:any)=>{const settings=data.providerSettings?.find((x:any)=>x.provider===p.id);return <div className="provider-row" key={p.id}><div><h3>{p.id}</h3><p>{p.available?p.mode:p.reason}</p></div><label className="checkbox"><input type="checkbox" checked={settings?settings.enabled:true} onChange={e=>action('/admin/providers/'+p.id,{enabled:e.target.checked,currencies:settings?JSON.parse(settings.currencies):[]}).catch(()=>{})}/>{t("Allow new checkouts")}</label></div>;})}</div><form className="panel" onSubmit={async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));await action('/admin/promotions',{productId:f.productId,startsAt:new Date(String(f.startsAt)).toISOString(),endsAt:new Date(String(f.endsAt)).toISOString()}).catch(()=>{});}}><h2>{t("Schedule a sponsored find.")}</h2><p className="muted">{t("Active placements appear first in Featured and are visibly labeled Promoted. Scheduling does not imply a sponsorship payment was collected.")}</p><Field label={t("Find a product")} value={search} onChange={(e:any)=>setSearch(e.target.value)}/><label className="field"><span>{t("Featured product")}</span><select name="productId" required>{products.map(p=><option value={p.id} key={p.id}>{p.name} · {p.vendorName}</option>)}</select></label><div className="field-pair"><Field label={t("Starts at")} name="startsAt" type="datetime-local" required/><Field label={t("Ends at")} name="endsAt" type="datetime-local" required/></div><button className="btn secondary">{t("Schedule placement")}</button></form><form className="panel" onSubmit={async e=>{e.preventDefault();await action('/admin/staff',Object.fromEntries(new FormData(e.currentTarget))).catch(()=>{});}}><h2>{t("The right access for your team.")}</h2><div className="field-pair"><Field label={t("Registered staff email")} name="email" type="email" required/><label className="field"><span>{t("Host role")}</span><select name="role"><option value="host_support">{t("Customer support")}</option><option value="host_finance">{t("Finance operations")}</option><option value="customer">{t("Remove host privileges")}</option></select></label></div><button className="btn secondary">{t("Update host access")}</button></form><form className="panel" onSubmit={async e=>{e.preventDefault();await action('/admin/categories',Object.fromEntries(new FormData(e.currentTarget))).catch(()=>{});}}><h2>{t("Keep the marketplace organized.")}</h2><div className="field-pair"><Field label={t("Category name")} name="name" required/><Field label={t("Category address")} name="slug" pattern="[a-z0-9-]{2,60}" required/></div><Field label={t("Category image URL (Unsplash)")} name="image" required/><button className="btn secondary">{t("Save category")}</button></form></>;}
+function ExtraAdminSettings({data,action}:{data:any;action:any}){const [products,setProducts]=useState<any[]>([]),[search,setSearch]=useState('');useEffect(()=>{const timer=setTimeout(()=>api('/products?q='+encodeURIComponent(search)).then(r=>setProducts(r.items)).catch(()=>{}),200);return()=>clearTimeout(timer);},[search]);return <><div className="panel"><h2>{t("New checkout availability")}</h2><p className="muted">{t("Disabling checkout leaves historical webhooks, refunds, and reconciliation running. Configuration values remain on the server.")}</p>{data.providers.filter((p:any)=>p.id!=='woopayments').map((p:any)=>{const settings=data.providerSettings?.find((x:any)=>x.provider===p.id);return <div className="provider-row" key={p.id}><div><h3>{p.id}</h3><p>{p.available?p.mode:p.reason}</p></div><label className="checkbox"><input type="checkbox" checked={settings?settings.enabled:true} onChange={e=>action('/admin/providers/'+p.id,{enabled:e.target.checked,currencies:settings?JSON.parse(settings.currencies):[]}).catch(()=>{})}/>{t("Allow new checkouts")}</label></div>;})}</div><form className="panel" onSubmit={async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));await action('/admin/promotions',{productId:f.productId,startsAt:new Date(String(f.startsAt)).toISOString(),endsAt:new Date(String(f.endsAt)).toISOString()}).catch(()=>{});}}><h2>{t("Schedule a sponsored find.")}</h2><p className="muted">{t("Active placements appear first in Featured and are visibly labeled Promoted. Scheduling does not imply a sponsorship payment was collected.")}</p><Field label={t("Find a product")} value={search} onChange={(e:any)=>setSearch(e.target.value)}/><label className="field"><span>{t("Featured product")}</span><select name="productId" required>{products.map(p=><option value={p.id} key={p.id}>{p.name} · {p.vendorName}</option>)}</select></label><div className="field-pair"><Field label={t("Starts at")} name="startsAt" type="datetime-local" required/><Field label={t("Ends at")} name="endsAt" type="datetime-local" required/></div><button className="btn secondary">{t("Schedule placement")}</button></form><form className="panel" onSubmit={async e=>{e.preventDefault();await action('/admin/staff',Object.fromEntries(new FormData(e.currentTarget))).catch(()=>{});}}><h2>{t("The right access for your team.")}</h2><div className="field-pair"><Field label={t("Registered staff email")} name="email" type="email" required/><label className="field"><span>{t("Host role")}</span><select name="role"><option value="host_support">{t("Customer support")}</option><option value="host_finance">{t("Finance operations")}</option><option value="customer">{t("Remove host privileges")}</option></select></label></div><button className="btn secondary">{t("Update host access")}</button></form></>;}

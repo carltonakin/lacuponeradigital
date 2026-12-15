@@ -1,6 +1,8 @@
 import {paymentPolicy,paymentValue} from '../payments/runtime.js';
 import {shippingSchema} from './shipping.js';
 import {rentalRules, reservedRentalUnits} from './rentals.js';
+import {approvedImage, cleanupUploads, galleryKeys, legacyGallery, mediaGalleryInput, prepareGallery, readGallery, saveGallery} from '../gallery-media.js';
+import {galleryCover} from '../../shared/website-model.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { parse as parseCsv } from 'csv-parse/sync';
@@ -14,12 +16,13 @@ import { stripeOnboarding, stripeClient, paypalApi, providerInfo } from '../paym
 import {imageUpload,removeStoredImage,storeUploadedImage} from '../media.js';
 import {homepageBannerUpdateSchema,homepageImage,normalizeHomepageBannerSettings} from '../homepage-banner.js';
 const money=z.string().regex(/^\d{1,12}(\.\d{1,4})?$/);
-const safeImage=z.string().max(1000).refine(v=>!v||v.startsWith('/media/')||/^https:\/\/(images\.unsplash\.com|images\.pexels\.com)\//.test(v),'Use an uploaded image or an approved image source.');
+const safeImage=z.string().max(1000).refine(v=>!v||approvedImage(v),'Use an uploaded image or an approved image source.');
 const itemType = z.enum(['physical', 'service', 'digital', 'rental']);
 const productSchema = z.object({
   name: z.string().min(2).max(180), description: z.string().max(10000),
   category: z.string().min(1).max(60), currency: z.string().regex(/^[A-Z]{3}$/),
-  image: safeImage, images: z.array(safeImage.refine(Boolean)).max(12).optional(),
+  image: safeImage.default(''), images: z.array(safeImage.refine(Boolean)).max(12).optional(),
+  media: mediaGalleryInput.optional(),
   itemType: itemType.optional(),
   status: z.enum(['draft', 'pending_review', 'published', 'archived']).default('draft'),
   version: z.string().optional(),
@@ -61,10 +64,14 @@ export async function listProducts(where="p.status='published' AND v.status='app
     WHERE pv.active=1 AND EXISTS(SELECT 1 FROM OPENJSON(@ids) j WHERE TRY_CONVERT(uniqueidentifier,j.value)=p.id)
     ORDER BY pv.displayOrder,pv.sku
   `, {ids: products.map(p => p.id)});
+  const media = await readGallery(products.map(p=>p.id));
   return products.map(({gallery, ...p}) => {
     const images = parse<string[]>(gallery, []);
+    const stored = media.filter(item=>item.listingId===p.id);
+    const listingMedia = stored.length ? stored : legacyGallery(p.id,p.image,images);
     return {...p, version: p.rowVersion, data: parse(p.data),
       images: images.length ? images : p.image ? [p.image] : [],
+      media: listingMedia, cover: galleryCover(listingMedia,p.image),
       variants: variants.filter(v => v.productId === p.id)};
   });
 }
@@ -76,7 +83,7 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
     assert(minor(variant.price, p.currency) >= 0n, 'Price cannot be negative.');
     if (variant.regularPrice) assert(minor(variant.regularPrice, p.currency) >= minor(variant.price, p.currency), 'Regular price must be at least the sale price.');
   }
-  return transaction(async tx => {
+  const savedProduct = await transaction(async tx => {
     const pid = productId || id();
     const [existing] = productId ? await query(`
       SELECT itemType,image,gallery,data,CONVERT(varchar(18),version,1) AS version
@@ -93,9 +100,24 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
     }
 
     const previousGallery = parse<string[]>(existing?.gallery, []);
-    const gallery = [...new Set(p.images ?? [p.image, ...previousGallery.filter(path => path !== existing?.image)].filter(Boolean))];
+    const imagePaths = [...new Set(p.images ?? [p.image, ...previousGallery.filter(path => path !== existing?.image)].filter(Boolean))];
+    const stored = existing ? await readGallery([pid],tx) : [];
+    const previousMedia = stored.length ? stored : legacyGallery(pid,existing?.image,previousGallery);
+    const unchangedLegacy = existing && p.images === undefined && p.image === (existing.image || '');
+    const requested = p.media ?? (unchangedLegacy ? previousMedia : [
+      ...imagePaths.map((storageKey,position)=>({
+        ...previousMedia.find(item=>item.storageKey===storageKey),
+        storageKey,mediaType:'image' as const,isCover:position===0
+      })),
+      ...previousMedia.filter(item=>item.mediaType==='video').map(item=>({...item,isCover:false}))
+    ]);
+    const media = await prepareGallery(requested,previousMedia,vendor.id,pid,tx);
+    const gallery = media.filter(item=>item.mediaType==='image').map(item=>item.storageKey);
+    const cover = galleryCover(media);
+    const retained = galleryKeys(media);
+    const removedMedia = [...galleryKeys(previousMedia)].filter(value=>!retained.has(value));
     assert(type !== 'rental' || p.data.rental, 'Set the rental rate unit and duration limits.');
-    const listing = {...p, data: {...p.data, ...(parse(existing?.data).catalogPreview ? {catalogPreview: true} : {})}, id: pid, vendor: vendor.id, status, type, gallery, image: gallery[0] || null};
+    const listing = {...p, data: {...p.data, ...(parse(existing?.data).catalogPreview ? {catalogPreview: true} : {})}, id: pid, vendor: vendor.id, status, type, gallery, image: cover === '/logo.svg' ? null : cover};
     if (existing) await query(`
       UPDATE Products SET name=@name,description=@description,category=@category,currency=@currency,
         image=@image,gallery=@gallery,itemType=@type,status=@status,data=@data,updatedAt=SYSUTCDATETIME()
@@ -105,6 +127,8 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
       INSERT INTO Products(id,vendorId,name,description,category,currency,image,gallery,itemType,status,data)
       VALUES(@id,@vendor,@name,@description,@category,@currency,@image,@gallery,@type,@status,@data)
     `, listing, tx);
+
+    await saveGallery(pid,media,tx);
 
     const [plan] = await query("SELECT TOP 1 id FROM Subscriptions WHERE vendorId=@vendor AND state IN ('active','trialing') AND (endsAt IS NULL OR endsAt>SYSUTCDATETIME())", {vendor: vendor.id}, tx);
     const limit = plan ? 1000 : 100;
@@ -142,6 +166,11 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
       if (type === 'digital' && ['published', 'pending_review'].includes(status)) {
         assert(asset, 'Upload a download file for each digital variant before publishing.');
       }
+      if (variant.image?.startsWith('/gallery-media/')) {
+        const [owned] = await query("SELECT id FROM GalleryUploads WHERE storageKey=@path AND vendorId=@vendor AND mediaType='image'",
+          {path:variant.image,vendor:vendor.id},tx);
+        assert(owned,'Use a variant photo from your own store.',403);
+      }
       const values = {...variant, id: previous?.id || id(), product: pid, displayOrder,
         stock: type === 'digital' ? previous?.stock || 0 : variant.stock, regularPrice: variant.regularPrice || null, image: variant.image || null, asset};
       if (previous) {
@@ -167,8 +196,10 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
 
     await query('INSERT INTO ModerationHistory(id,productId,state,reason) VALUES(@id,@product,@state,@reason)',
       {id: id(), product: pid, state: status, reason: 'Vendor submission'}, tx);
-    return {id: pid, status};
+    return {id: pid, status, removedMedia};
   });
+  await cleanupUploads(savedProduct.removedMedia).catch(error=>console.warn('Listing asset cleanup deferred:',error.code));
+  return {id:savedProduct.id,status:savedProduct.status};
 }
 export const market=Router();
 market.get('/products',async(req,res)=>{

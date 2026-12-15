@@ -52,4 +52,14 @@ Before deployment, replace every placeholder in `.env.production.example`, set t
 
 See [docs/SMARTERASP_IIS.md](docs/SMARTERASP_IIS.md) for the deployment checklist and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for operations, backups, DNS, and TLS.
 
+## Website design and listing galleries
+
+Sign in as a host admin and open **Admin → Website design**. Set the default storefront language and branding, then edit templates by page, section, and element. Navigation menus and categories are edited in the same workspace. Save a draft, open a desktop or mobile preview, and select **Publish website** to let visitors see the changes. A visitor’s saved language choice takes priority over the published default.
+
+Sellers can manage the photo and video gallery under **Seller workspace → Products → Add product or Edit**. Uploaded images and video posters use JPEG, PNG, or WebP input. Video uses MP4 or WebM. The default limits are 18 assets per listing, 6 MB per image, and 24 MB per video. Set `LISTING_MEDIA_MAX_COUNT`, `LISTING_IMAGE_MAX_MB`, or `LISTING_VIDEO_MAX_MB` to change them. The respective maximums are 40 assets, 12 MB, and 64 MB.
+
+Migration `010_website_and_listing_media.sql` is additive. Back up SQL Server and the site’s `.local` storage, run `npm.cmd run db:migrate`, and deploy the rebuilt app. Preserve `.local/gallery-media` across IIS releases. The site process needs read and write access to that directory.
+
+To undo a content change, edit and publish the draft again. To reverse a category reassignment, use the pre-release backup to identify the original assignments. For an application rollback, redeploy the previous bundle and keep the additive schema and uploaded files. Restore legacy cover URLs from the backup where the previous bundle needs them. Back up the current database before any data restore.
+
 Never publish `.env`, `.local`, `runtime` logs, test results, or payment/database credentials.

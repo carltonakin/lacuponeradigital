@@ -11,10 +11,16 @@ export function chooseLanguage(preferences: readonly string[]): Language {
 }
 
 const preferences = typeof navigator === 'undefined' ? [] : [...(navigator.languages ?? []), navigator.language];
-export const language = chooseLanguage(preferences);
-export const numberLocale = language === 'es'
-  ? preferences.find(preference => /^es(?:-|$)/i.test(preference)) || 'es'
-  : preferences.find(preference => /^en(?:-|$)/i.test(preference)) || 'en-US';
+export let language: Language = 'en';
+export let primaryLanguage: Language = 'en';
+export let numberLocale = 'en-US';
+
+export function setLocale(selected: Language, primary: Language) {
+  language = selected;
+  primaryLanguage = primary;
+  numberLocale = preferences.find(preference => preference.toLowerCase().split('-')[0]===selected) ||
+    (selected==='es'?'es':'en-US');
+}
 
 export function translate(source: string, target: Language, ...values: unknown[]) {
   const message = target === 'es' && Object.hasOwn(spanish, source) ? spanish[source] : source;
@@ -37,8 +43,8 @@ export function listingCopy(item: ListingCopy, target: Language = language) {
   const data = item.data ?? (item.productData ? JSON.parse(item.productData) : undefined);
   const es = target === 'es' ? (data?.translations?.es ?? item.translations?.es) as ListingTranslation | undefined : undefined;
   return {
-    name: es?.name ?? item.name,
-    description: es?.description ?? item.description,
+    name: es?.name?.trim() || item.name,
+    description: es?.description?.trim() || item.description,
     label: (item.sku && es?.variantLabels?.[item.sku]) || item.label,
     processingTime: es?.processingTime ?? data?.processingTime ?? item.processingTime,
     returnPolicy: es?.returnPolicy ?? data?.returnPolicy ?? item.returnPolicy,
