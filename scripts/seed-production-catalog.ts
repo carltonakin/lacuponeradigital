@@ -1,8 +1,7 @@
 import {closeDb, parse, query, transaction} from '../server/db.js';
 import {assert, id} from '../server/util.js';
-import {catalogImage, starterCategories, starterProductData, starterProducts, starterStores} from './starter-catalog.js';
+import {catalogImage, starterCatalogSource, starterCategories, starterProductData, starterProducts, starterStores} from './starter-catalog.js';
 
-const catalogSource = 'lacuponera-starter-v1';
 assert(process.env.NODE_ENV === 'production' && process.env.SQL_CREATE_DATABASE === 'false',
   'Use an existing production database. Set NODE_ENV=production and SQL_CREATE_DATABASE=false.');
 const email = process.env.CATALOG_OWNER_EMAIL?.trim().toLowerCase();
@@ -26,12 +25,12 @@ try {
     for (const store of starterStores) {
       const [existing] = await query('SELECT id,data FROM Vendors WITH(UPDLOCK,HOLDLOCK) WHERE slug=@slug', {slug: store.slug}, tx);
       if (existing) {
-        assert(parse(existing.data).catalogSource === catalogSource, `A different vendor already uses the slug ${store.slug}.`, 409);
+        assert(parse(existing.data).catalogSource === starterCatalogSource, `A different vendor already uses the slug ${store.slug}.`, 409);
         vendors.set(store.slug, existing.id);
         continue;
       }
       const vendorId = id();
-      const data = {catalogSource, catalogPreview: true, image: store.image,
+      const data = {catalogSource: starterCatalogSource, catalogPreview: true, image: store.image,
         translations: {es: {description: store.descriptionEs}}};
       await query(`
         INSERT INTO Vendors(id,ownerId,name,slug,status,trusted,paymentEligible,category,description,data)

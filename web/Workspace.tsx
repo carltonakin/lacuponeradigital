@@ -17,9 +17,10 @@ export function Workspace({kind}:{kind:string}){
  const gross=paid.filter((o:any)=>o.currency===currency).reduce((n:number,o:any)=>n+Number(o.snapshot.total),0);
  const fee=data.ledger.filter((l:any)=>l.currency===currency&&l.account==='host_commission').reduce((n:number,l:any)=>n-Number(l.amount),0);
  const vendorAmount=data.ledger.filter((l:any)=>l.currency===currency&&['vendor_pending','vendor_available'].includes(l.account)).reduce((n:number,l:any)=>n-Number(l.amount),0);
- return <div className="workspace container"><aside className="workspace-sidebar"><div className="workspace-brand"><div>{admin?<ShieldCheck/>:<Store/>}</div><strong>{admin?t("Lacuponera Digital host"):data.vendor.name}</strong><small>{admin?t("Marketplace management"):`/store/${data.vendor.slug}`}</small></div><nav>{tabs.map(([name,Icon]:any)=><button key={name} className={tab===name?'active':''} onClick={()=>{setTab(name);setError('');}}><Icon size={18}/>{t(name)}{name==='Products'&&<span>{data.products.length}</span>}</button>)}</nav><div className="sidebar-bottom"><LeafMark/><p>{t("Good stores are")}<br/>{t("built one day at a time.")}</p><Link to={admin?'/':`/store/${data.vendor.slug}`}>{t("Visit")} {admin?t("marketplace"):t("your store")} <ArrowUpRight size={15}/></Link></div></aside><div className="workspace-main"><div className="workspace-heading"><div><span className="eyebrow muted">{admin?t("THE BIGGER PICTURE"):t("YOUR INDEPENDENT BUSINESS")}</span><h1>{tab==='Overview'?(admin?t("A marketplace worth growing."):t("Hello, {0}.",shop.user.name.split(' ')[0])):tab}</h1><p className="muted">{tab==='Overview'?t("A little clarity for your next big move."):admin?t("Look after your stores, your customers, and the details."):t("Everything you need to keep your store moving.")}</p></div>{!admin&&tab==='Products'&&<button className="btn" onClick={()=>setEditing({})}><Plus size={16}/> {t("Add product")}</button>}</div><ErrorBox error={error}/>{shop.demo&&<div className="workspace-demo"><span className="status">{t("Development")}</span> {t("Sample catalog and simulated transactions are labeled. Currency:")} {currency} {t("· Dates shown in your browser timezone.")}</div>}
+ return <div className="workspace container"><aside className="workspace-sidebar"><div className="workspace-brand"><div>{admin?<ShieldCheck/>:<Store/>}</div><strong>{admin?t("Lacuponera Digital host"):data.vendor.name}</strong><small>{admin?t("Marketplace management"):`/store/${data.vendor.slug}`}</small></div><nav>{tabs.map(([name,Icon]:any)=><button key={name} className={tab===name?'active':''} onClick={()=>{setTab(name);setError('');}}><Icon size={18}/>{t(admin&&name==='Products'?'Items':name)}{name==='Products'&&<span>{data.products.length}</span>}</button>)}</nav><div className="sidebar-bottom"><LeafMark/><p>{t("Good stores are")}<br/>{t("built one day at a time.")}</p><Link to={admin?'/':`/store/${data.vendor.slug}`}>{t("Visit")} {admin?t("marketplace"):t("your store")} <ArrowUpRight size={15}/></Link></div></aside><div className="workspace-main"><div className="workspace-heading"><div><span className="eyebrow muted">{admin?t("THE BIGGER PICTURE"):t("YOUR INDEPENDENT BUSINESS")}</span><h1>{tab==='Overview'?(admin?t("A marketplace worth growing."):t("Hello, {0}.",shop.user.name.split(' ')[0])):t(admin&&tab==='Products'?'Items':tab)}</h1><p className="muted">{tab==='Overview'?t("A little clarity for your next big move."):admin?t("Look after your stores, your customers, and the details."):t("Everything you need to keep your store moving.")}</p></div>{!admin&&tab==='Products'&&<button className="btn" onClick={()=>setEditing({})}><Plus size={16}/> {t("Add product")}</button>}</div><ErrorBox error={error}/>{shop.demo&&<div className="workspace-demo"><span className="status">{t("Development")}</span> {t("Sample catalog and simulated transactions are labeled. Currency:")} {currency} {t("· Dates shown in your browser timezone.")}</div>}
  {tab==='Overview'&&<><div className="metric-grid"><Metric label={t("Paid order value")} value={money(gross,currency)} note={`${paid.length} paid ${admin?'customer orders':'store orders'} · includes shipping & tax`}/><Metric label={admin?t("Host commission"):t("Your net earnings")} value={money(admin?fee:vendorAmount,currency)} note={admin?'Commission revenue, before provider costs':'Before provider fees when not yet reported'}/><Metric label={admin?t("Independent stores"):t("Products in your collection")} value={admin?String(data.vendors.length):String(data.products.length)} note={admin?`${data.vendors.filter((v:any)=>v.status==='pending_review').length} awaiting review`:`${data.products.filter((p:any)=>p.status==='published').length} published`}/></div>{!admin&&<SetupChecklist data={data}/>}<section className="panel"><div className="section-head"><h2>{t("Your latest orders")}</h2><button className="text-link" onClick={()=>setTab('Orders')}>{t("See all orders")} <ArrowRight size={15}/></button></div>{data.orders.length?<OrderTable orders={data.orders.slice(0,5)} admin={admin} action={action}/>:<div className="dashboard-empty"><ShoppingBag size={32}/><h3>{t("Your next chapter starts with an order.")}</h3><p>{t("Paid orders will appear here, with every store’s progress kept separate.")}</p></div>}</section><div className="dashboard-bottom"><div className="panel green-panel"><span className="eyebrow">{t("MAKE IT YOURS")}</span><h2>{admin?t("Great stores start with good support."):t("A storefront that tells your story.")}</h2><p>{admin?t("Review new applications and help independent businesses find their place."):t("Bring your colors, your point of view, and your best work together.")}</p><button className="btn cream" onClick={()=>setTab(admin?'Vendors':'Store design')}>{admin?t("Review your stores"):t("Shape your storefront")}<ArrowRight size={15}/></button></div><div className="panel"><h3>{t("Worth keeping an eye on")}</h3><p><CheckCircle2 size={16}/> {t("Inventory is reserved before payment.")}</p><p><CheckCircle2 size={16}/> {t("Order totals are calculated on the server.")}</p><p><CheckCircle2 size={16}/> {t("Paid and pending orders stay separate.")}</p><p className="small muted">{t("Analytics count verified captures. Mock orders are test data and are labeled in the order list.")}</p></div></div></>}
- {tab==='Products'&&<><div className="toolbar"><span>{data.products.length} {admin?t("products awaiting review"):t("products")}</span>{!admin&&<button className="btn secondary small" onClick={()=>setImporting(true)}><Upload size={15}/>{t("Import CSV")}</button>}</div><div className="panel table-wrap"><table><thead><tr><th>{t("Product")}</th><th>{t("Status")}</th><th>{t("Inventory")}</th><th>{t("Price")}</th><th>{t("Actions")}</th></tr></thead><tbody>{data.products.map((p:any)=><tr key={p.id}><td><div className="table-product"><img src={p.image||'/logo.svg'} alt=""/><div><strong>{p.name}</strong><small>{admin?p.vendorName:p.variants[0]?.sku}</small></div></div></td><td><span className={`status ${statusLabel(p.status)}`}>{p.status.replaceAll('_',' ')}</span></td><td>{p.variants.reduce((n:number,v:any)=>n+v.available,0)} {t("available")}</td><td>{money(p.variants[0]?.price,p.currency)}</td><td><div className="button-row">{admin?<><button className="text-link" onClick={()=>action(`/admin/products/${p.id}/review`,{status:'published',reason:'Approved by host'}).catch(()=>{})}>{t("Approve")}</button><button className="text-link" onClick={()=>{const reason=prompt('What needs to change?');if(reason)action(`/admin/products/${p.id}/review`,{status:'draft',reason}).catch(()=>{});}}>{t("Request changes")}</button></>:<><button className="text-link" onClick={()=>setEditing(p)}>{t("Edit")}</button><button aria-label={t("Duplicate {0}",p.name)} onClick={()=>action(`/vendor/products/${p.id}/duplicate`,{}).catch(()=>{})}><Copy size={15}/></button><button className="text-link" onClick={()=>action('/vendor/products/bulk',{ids:[p.id],action:'archive'}).catch(()=>{})}>{t("Archive")}</button></>}</div></td></tr>)}</tbody></table>{!data.products.length&&<p className="dashboard-empty">{admin?t("Nothing waiting for review."):t("Your collection starts with one good product.")}</p>}</div></>}
+ {tab==='Products'&&<CatalogItems items={data.products} admin={admin} canModerate={shop.user.role==='host_admin'}
+   action={action} onEdit={setEditing} onImport={()=>setImporting(true)}/>}
  {tab==='Orders'&&<div className="panel"><OrderTable orders={data.orders} admin={admin} action={action}/></div>}
  {tab==='Returns'&&<div className="panel"><h2>{t("Give every return a clear next step.")}</h2>{data.returns.length?data.returns.map((r:any)=><div className="return-row" key={r.id}><div><strong>{r.reason}</strong><p>{admin?r.vendorName:t("Quantity {0}",r.quantity)} · {r.state.replaceAll('_',' ')}</p></div>{admin?r.state==='received'&&<button className="btn secondary small" onClick={()=>action(`/admin/returns/${r.id}/refund`,{}).catch(()=>{})}>{t("Process refund")}</button>:<div className="button-row">{r.state==='requested'&&<><button className="btn secondary small" onClick={()=>action(`/vendor/returns/${r.id}`,{state:'approved'}).catch(()=>{})}>{t("Approve")}</button><button className="text-link" onClick={()=>action(`/vendor/returns/${r.id}`,{state:'rejected'}).catch(()=>{})}>{t("Reject")}</button></>}{r.state==='approved'&&<><button className="btn secondary small" onClick={()=>action(`/vendor/returns/${r.id}`,{state:'received',disposition:'restock'}).catch(()=>{})}>{t("Receive & restock")}</button><button className="text-link" onClick={()=>action(`/vendor/returns/${r.id}`,{state:'received',disposition:'quarantine'}).catch(()=>{})}>{t("Receive & quarantine")}</button></>}</div>}</div>):<p className="muted">{t("No return requests. If one comes in, you’ll see its complete progress here.")}</p>}</div>}
  {tab==='Store design'&&<ThemeEditor data={data} action={action}/>}
@@ -31,6 +32,70 @@ export function Workspace({kind}:{kind:string}){
  {tab==='Activity'&&<div className="panel"><h2>{t("Every important change, recorded.")}</h2>{data.audit.map((a:any,i:number)=><div className="activity-row" key={i}><span><Activity size={15}/>{a.action}</span><small>{a.resourceId}</small><time>{new Date(a.createdAt).toLocaleString()}</time></div>)}{!data.audit.length&&<p className="muted">{t("The activity history is ready for your first change.")}</p>}</div>}
  </div>{editing&&<ProductEditor product={editing} onClose={()=>setEditing(null)} onSaved={async()=>{setEditing(null);await reload();}}/>}{importing&&<ImportPanel onClose={()=>setImporting(false)} onSaved={reload}/>}</div>;
 }
+type CatalogItem = {
+  id: string; name: string; image?: string; vendorName?: string; status: string; currency: string;
+  variants: {sku: string; available: number; price: string}[];
+};
+
+type CatalogItemsProps = {
+  items: CatalogItem[]; admin: boolean; canModerate: boolean;
+  action: (path: string, body: unknown) => Promise<unknown>;
+  onEdit: (item: CatalogItem) => void; onImport: () => void;
+};
+
+function CatalogItems({items, admin, canModerate, action, onEdit, onImport}: CatalogItemsProps) {
+  const [status, setStatus] = useState('all');
+  const visible = status === 'all' ? items : items.filter(item => item.status === status);
+  return <>
+    <div className="toolbar">
+      <span>{visible.length} {t(admin ? 'items' : 'products')}</span>
+      {admin ? <label className="catalog-filter">
+        <span>{t('Status')}</span>
+        <select value={status} onChange={event => setStatus(event.target.value)}>
+          <option value="all">{t('All item statuses')}</option>
+          {['published','pending_review','draft','archived'].map(value =>
+            <option key={value} value={value}>{statusLabel(value)}</option>)}
+        </select>
+      </label> : <button type="button" className="btn secondary small" onClick={onImport}><Upload size={15}/>{t('Import CSV')}</button>}
+    </div>
+    <div className="panel table-wrap">
+      <table>
+        <thead><tr><th>{t('Product')}</th><th>{t('Status')}</th><th>{t('Inventory')}</th><th>{t('Price')}</th><th>{t('Actions')}</th></tr></thead>
+        <tbody>{visible.map(item => <tr key={item.id}>
+          <td>
+            <div className="table-product">
+              <img src={item.image || '/logo.svg'} alt=""/>
+              <div><strong>{item.name}</strong><small>{admin ? item.vendorName : item.variants[0]?.sku}</small></div>
+            </div>
+          </td>
+          <td><span className={`status ${item.status}`}>{statusLabel(item.status)}</span></td>
+          <td>{item.variants.reduce((total, variant) => total + variant.available, 0)} {t('available')}</td>
+          <td>{item.variants[0] ? money(item.variants[0].price, item.currency) : '—'}</td>
+          <td><div className="button-row">{admin ? <>
+            {item.status === 'published' && <Link className="text-link" to={`/product/${item.id}`}>{t('View listing')}</Link>}
+            {canModerate && item.status === 'pending_review' && <>
+              <button type="button" className="text-link" onClick={() => action(`/admin/products/${item.id}/review`, {
+                status: 'published', reason: 'Approved by host'
+              }).catch(() => {})}>{t('Approve')}</button>
+              <button type="button" className="text-link" onClick={() => {
+                const reason = prompt(t('What needs to change?'));
+                if (reason) void action(`/admin/products/${item.id}/review`, {status: 'draft', reason}).catch(() => {});
+              }}>{t('Request changes')}</button>
+            </>}
+          </> : <>
+            <button type="button" className="text-link" onClick={() => onEdit(item)}>{t('Edit')}</button>
+            <button type="button" aria-label={t('Duplicate {0}', item.name)} onClick={() => action(`/vendor/products/${item.id}/duplicate`, {}).catch(() => {})}><Copy size={15}/></button>
+            <button type="button" className="text-link" onClick={() => action('/vendor/products/bulk', {
+              ids: [item.id], action: 'archive'
+            }).catch(() => {})}>{t('Archive')}</button>
+          </>}</div></td>
+        </tr>)}</tbody>
+      </table>
+      {!visible.length && <p className="dashboard-empty">{t(admin ? 'No items match this filter.' : 'Your collection starts with one good product.')}</p>}
+    </div>
+  </>;
+}
+
 function LeafMark(){return <span className="leaf-mark">✦</span>;}
 function Metric({label,value,note}:{label:string;value:string;note:string}){return <div className="metric"><span>{t(label)}<ArrowUpRight size={15}/></span><strong>{value}</strong><small>{note}</small></div>;}
 function SetupChecklist({data}:{data:any}){const steps=[['Store profile',!!data.vendor.slug],['Policy acceptance',data.vendor.status!=='draft'],['Host approval',data.vendor.status==='approved'],['Payment eligibility',!!data.vendor.paymentEligible],['First published product',data.products.some((p:any)=>p.status==='published')]];return <div className="panel setup-checklist"><div><h3>{t("Your store, ready for its next chapter.")}</h3><p>{steps.filter(([,yes])=>yes).length} {t("of")} {steps.length} {t("setup steps complete.")} {data.vendor.feedback}</p></div><div className="checklist-items">{steps.map(([label,yes])=><span key={String(label)} className={yes?'done':''}><CheckCircle2 size={16}/>{t(label)}</span>)}</div></div>;}

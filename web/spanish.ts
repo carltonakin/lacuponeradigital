@@ -869,5 +869,10 @@ export const spanish: Readonly<Record<string, string>> = {
   "Payouts": "Desembolsos",
   "Finance review": "Revisión financiera",
   "English": "Inglés",
-  "US Dollar": "Dólar estadounidense"
+  "US Dollar": "Dólar estadounidense",
+  "Signed in as {0}": "Sesión iniciada como {0}",
+  "Store owner": "Propietario de tienda",
+  "All item statuses": "Todos los estados",
+  "No items match this filter.": "No hay artículos que coincidan con este filtro.",
+  "What needs to change?": "¿Qué se debe cambiar?"
 };

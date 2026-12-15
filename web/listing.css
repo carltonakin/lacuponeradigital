@@ -19,3 +19,4 @@
 .rental-period { display: grid; gap: .15rem; font-size: .86rem; }
 .rental-period span { display: block; }
 .rental-choices { margin: 1rem 0; }
+.catalog-filter { display: inline-flex; align-items: center; gap: 8px; }

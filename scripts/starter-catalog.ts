@@ -1,3 +1,4 @@
+export const starterCatalogSource = 'lacuponera-starter-v1';
 export const catalogImage = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=900&q=85`;
 
 export const starterCategories = [
