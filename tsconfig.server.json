@@ -14,7 +14,8 @@
   "include": [
     "server",
     "scripts/migrate.ts",
-    "scripts/bootstrap-admin.ts"
+    "scripts/bootstrap-admin.ts",
+    "scripts/seed-production-catalog.ts"
   ],
   "exclude": [
     "node_modules",

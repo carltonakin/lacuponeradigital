@@ -1,3 +1,4 @@
+import {numberLocale, rentalUnit, t} from './i18n';
 export type RentalUnit = 'hour' | 'day' | 'week';
 export type RentalSelection = {startsAt: string; duration: number; unit: RentalUnit};
 type Period = RentalSelection & {endsAt: string};
@@ -7,10 +8,10 @@ export function localDateTime(date: Date) {
 }
 
 export function RentalPeriod({period}: {period: Period}) {
-  const date = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+  const date = new Intl.DateTimeFormat(numberLocale, {dateStyle: 'medium', timeStyle: 'short'});
   return <div className="rental-period">
-    <span>{period.duration} {period.unit}{period.duration !== 1 && 's'}</span>
-    <span>Starts {date.format(new Date(period.startsAt))}</span>
-    <span>Ends {date.format(new Date(period.endsAt))}</span>
+    <span>{period.duration} {rentalUnit(period.unit, period.duration)}</span>
+    <span>{t("Starts")} {date.format(new Date(period.startsAt))}</span>
+    <span>{t("Ends")} {date.format(new Date(period.endsAt))}</span>
   </div>;
 }

@@ -28,6 +28,15 @@ const productSchema = z.object({
     processingTime: z.string().max(100).optional(),
     returnPolicy: z.string().max(2000).optional(),
     rental: rentalRules.optional(),
+    translations: z.object({
+      es: z.object({
+        name: z.string().trim().max(180).optional(),
+        description: z.string().trim().max(10000).optional(),
+        processingTime: z.string().trim().max(100).optional(),
+        returnPolicy: z.string().trim().max(2000).optional(),
+        variantLabels: z.record(z.string().max(100), z.string().trim().max(120)).optional()
+      }).optional()
+    }).optional(),
     collections: z.array(z.string().max(100)).max(20).optional()
   }).default({}),
   variants: z.array(z.object({
@@ -70,7 +79,7 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
   return transaction(async tx => {
     const pid = productId || id();
     const [existing] = productId ? await query(`
-      SELECT itemType,image,gallery,CONVERT(varchar(18),version,1) AS version
+      SELECT itemType,image,gallery,data,CONVERT(varchar(18),version,1) AS version
       FROM Products WITH(UPDLOCK) WHERE id=@id AND vendorId=@vendor
     `, {id: pid, vendor: vendor.id}, tx) : [];
     if (productId) {
@@ -86,7 +95,7 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
     const previousGallery = parse<string[]>(existing?.gallery, []);
     const gallery = [...new Set(p.images ?? [p.image, ...previousGallery.filter(path => path !== existing?.image)].filter(Boolean))];
     assert(type !== 'rental' || p.data.rental, 'Set the rental rate unit and duration limits.');
-    const listing = {...p, id: pid, vendor: vendor.id, status, type, gallery, image: gallery[0] || null};
+    const listing = {...p, data: {...p.data, ...(parse(existing?.data).catalogPreview ? {catalogPreview: true} : {})}, id: pid, vendor: vendor.id, status, type, gallery, image: gallery[0] || null};
     if (existing) await query(`
       UPDATE Products SET name=@name,description=@description,category=@category,currency=@currency,
         image=@image,gallery=@gallery,itemType=@type,status=@status,data=@data,updatedAt=SYSUTCDATETIME()
@@ -164,7 +173,7 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
 export const market=Router();
 market.get('/products',async(req,res)=>{
  const q=z.object({q:z.string().max(100).optional(),category:z.string().max(60).optional(),vendor:z.string().max(80).optional(),sort:z.enum(['featured','new','price-low','price-high']).optional(),availability:z.string().optional(),itemType:itemType.optional(),min:z.coerce.number().min(0).optional(),max:z.coerce.number().min(0).optional(),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(req.query);
- let products=await listProducts("p.status='published' AND v.status='approved' AND (@search IS NULL OR p.name LIKE @search OR p.description LIKE @search OR v.name LIKE @search) AND (@category IS NULL OR p.category=@category) AND (@vendor IS NULL OR v.slug=@vendor) AND (@type IS NULL OR p.itemType=@type)",{search:q.q?`%${q.q}%`:null,category:q.category||null,vendor:q.vendor||null,type:q.itemType||null});
+ let products=await listProducts("p.status='published' AND v.status='approved' AND (@search IS NULL OR p.name LIKE @search OR p.description LIKE @search OR JSON_VALUE(p.data,'$.translations.es.name') LIKE @search OR JSON_VALUE(p.data,'$.translations.es.description') LIKE @search OR v.name LIKE @search) AND (@category IS NULL OR p.category=@category) AND (@vendor IS NULL OR v.slug=@vendor) AND (@type IS NULL OR p.itemType=@type)",{search:q.q?`%${q.q}%`:null,category:q.category||null,vendor:q.vendor||null,type:q.itemType||null});
  products=products.filter(p=>(q.availability!=='in-stock'||p.variants.some((v:any)=>v.available>0))&&(q.min==null||Number(p.variants[0]?.price)>=q.min)&&(q.max==null||Number(p.variants[0]?.price)<=q.max));
  if(!q.sort||q.sort==='featured')products.sort((a,b)=>Number(b.promoted)-Number(a.promoted));
  if(q.sort==='price-low')products.sort((a,b)=>Number(a.variants[0]?.price)-Number(b.variants[0]?.price));if(q.sort==='price-high')products.sort((a,b)=>Number(b.variants[0]?.price)-Number(a.variants[0]?.price));
