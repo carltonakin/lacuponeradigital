@@ -5,7 +5,7 @@ import {api} from './api';
 import {t,translate} from './i18n';
 import {imageAccept, uploadGalleryFile} from './ListingMediaEditor';
 import {templateSections} from './website-elements';
-import {applyWebsite} from './website-view';
+import {applyWebsite,websiteDefaultColors} from './website-view';
 
 type WorkspaceData = {website: Website; version: number; revision: number; usage: Record<string, number>};
 const pageTargets = [
@@ -68,11 +68,13 @@ function Artwork({label, value, onChange, fallback, onBusy}: {
 }
 
 function Palette({value, inherited={}, onChange}: {value: Theme; inherited?: Theme; onChange: (next: Theme) => void}) {
+  const defaults=websiteDefaultColors();
   return <fieldset className="website-palette"><legend>{t('Color palette')}</legend>{themeKeys.map(key => {
-    const effective = value[key] || inherited[key];
+    const parentColor=inherited[key]||defaults[key];
+    const effective=value[key]||parentColor;
     const title=t(key[0].toUpperCase()+key.slice(1));
     return <div className="website-color" key={key}>
-      <Field label={title}><input value={value[key] || ''} placeholder={inherited[key] || '#RRGGBB'} maxLength={7}
+      <Field label={title}><input value={value[key] || ''} placeholder={parentColor || '#RRGGBB'} maxLength={7}
         aria-invalid={Boolean(value[key]&&!hex.test(value[key]!))}
         onChange={event => {
           const next = {...value};
@@ -81,7 +83,7 @@ function Palette({value, inherited={}, onChange}: {value: Theme; inherited?: The
           onChange(next);
         }}/></Field>
       <input type="color" aria-label={t('Pick color for {0}',title)}
-        value={effective&&hex.test(effective)?effective:'#244a3a'} onChange={event => onChange({...value,[key]:event.target.value})}/>
+        value={effective&&hex.test(effective)?effective:defaults[key]||'#000000'} onChange={event => onChange({...value,[key]:event.target.value})}/>
       <button type="button" className="text-link" disabled={!value[key]} onClick={() => {
         const next = {...value};
         delete next[key];

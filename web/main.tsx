@@ -3,6 +3,7 @@ import {App} from './App';
 import {defaultWebsite} from '../shared/website-model';
 import {t} from './i18n';
 import {applyWebsite, useWebsiteRevision} from './website-view';
+import './storefront-palette.css';
 import './styles.css';
 import './brand.css';
 import './website.css';

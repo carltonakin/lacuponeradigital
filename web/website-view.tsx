@@ -24,6 +24,11 @@ export function websiteSettings() { return current; }
 export function isWebsitePreview() { return preview; }
 export function websiteMediaLimits() { return limits; }
 
+export function websiteDefaultColors(): Theme {
+  const styles=getComputedStyle(document.documentElement);
+  return Object.fromEntries(themeKeys.map(key=>[key,styles.getPropertyValue(`--palette-${key}`).trim()]));
+}
+
 function applyLanguage(selected: Locale) {
   setLocale(selected,current.primaryLanguage);
   document.documentElement.lang=selected;

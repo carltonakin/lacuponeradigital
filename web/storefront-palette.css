@@ -1,0 +1,32 @@
+/* Dealsdot Child colors from the archived Lacuponera Digital WordPress settings. */
+:root {
+  --palette-primary: #157ed2;
+  --palette-secondary: #0f6cb2;
+  --palette-accent: #fdd922;
+  --palette-background: #ffffff;
+  --palette-surface: #ffffff;
+  --palette-text: #333333;
+  --palette-links: var(--palette-secondary);
+  --palette-buttons: var(--palette-secondary);
+  --palette-hover: #105489;
+  --palette-focus: var(--palette-primary);
+  --brand-cart-border: #d8283c;
+  --brand-cart-badge: #ee4054;
+
+  --brand-primary: var(--palette-primary);
+  --brand-accent: var(--palette-accent);
+  --brand-link: var(--palette-links);
+  --brand-button: var(--palette-buttons);
+  --brand-button-hover: var(--palette-hover);
+}
+
+:root, [data-site-has-primary] {
+  --brand-border: color-mix(in srgb, var(--brand-primary) 17%, white);
+  --brand-tint: color-mix(in srgb, var(--brand-primary) 6%, white);
+  --brand-photo-shade: color-mix(in srgb, var(--brand-button) 49%, #101723);
+}
+
+:root, [data-site-has-accent] {
+  --brand-warm-border: color-mix(in srgb, var(--brand-accent) 45%, white);
+  --brand-warm-tint: color-mix(in srgb, var(--brand-accent) 13%, white);
+}

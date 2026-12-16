@@ -3,7 +3,7 @@
   flex: none;
   align-items: center;
   gap: 11px;
-  color: var(--green);
+  color: var(--brand-link);
 }
 
 .brand-logo img {
@@ -22,7 +22,7 @@
 }
 
 .brand-wordmark small {
-  color: #426452;
+  color: var(--brand-link);
   font-size: 10px;
   font-weight: 750;
   letter-spacing: 0.24em;
@@ -58,7 +58,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--cream);
-  color: var(--green);
+  color: var(--brand-link);
 }
 
 .account-email {
