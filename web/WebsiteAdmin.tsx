@@ -1,5 +1,5 @@
 import {useEffect, useState, type ReactNode} from 'react';
-import {acyclic, defaultWebsite, locales, menuSlots, normalizeWebsiteCategories, safeHref, themeKeys,
+import {acyclic, defaultWebsite, isShopPageSize, locales, menuSlots, normalizeWebsiteCategories, safeHref, shopPageSizeMax, shopPageSizeMin, themeKeys,
   type Locale, type Localized, type MenuItem, type MenuSlot, type SiteCategory, type Theme, type Website} from '../shared/website-model';
 import {api} from './api';
 import {t,translate} from './i18n';
@@ -320,6 +320,9 @@ export function WebsiteAdmin({productPath, storePath}: {productPath?: string; st
   function onBusy(busy: boolean) {setUploads(current=>Math.max(0,current+(busy?1:-1)));}
   async function save() {
     if (!website||!data||!modified) return data?.version;
+    if (website.shopPageSize!==undefined && !isShopPageSize(website.shopPageSize)) {
+      throw new Error(t('Enter a whole number from {0} to {1} for items per page.',shopPageSizeMin,shopPageSizeMax));
+    }
     const colors = [website.theme,...Object.values(website.sections).map(area=>area.theme),
       ...Object.values(website.elements).map(element=>element.theme)];
     if (colors.some(theme=>Object.values(theme||{}).some(value=>!hex.test(value)))) throw new Error(t('Enter a six-digit hex color.'));
@@ -359,7 +362,7 @@ export function WebsiteAdmin({productPath, storePath}: {productPath?: string; st
       : <>
         <div className="panel website-admin-panel">
           <div className="button-row">
-            {['Branding and language','Templates','Navigation menus','Categories'].map(name=>
+            {['Branding and language','Templates','Navigation menus','Categories','Shop settings'].map(name=>
               <button type="button" key={name} className={section===name?'btn small':'btn secondary small'}
                 onClick={()=>setSection(name)}>{t(name)}</button>)}
           </div>
@@ -397,6 +400,13 @@ export function WebsiteAdmin({productPath, storePath}: {productPath?: string; st
             setPreviewPath(path==='/product/'?productPath||path:path==='/store/'?storePath||path:path)}/>}
           {section==='Navigation menus' && <Menus website={website} change={change}/>}
           {section==='Categories' && <Categories website={website} change={change} usage={data.usage} onBusy={onBusy}/>}
+          {section==='Shop settings' && <section className="panel website-admin-panel">
+            <h2>{t('Shop settings')}</h2>
+            <Field label={t('Items per page')}><input type="number" required min={shopPageSizeMin} max={shopPageSizeMax} step={1}
+              value={Number.isNaN(website.shopPageSize)?'':website.shopPageSize??shopPageSizeMin}
+              onChange={event=>change({...website,shopPageSize:event.target.valueAsNumber})}/></Field>
+            <p className="muted">{t('Choose {0} to {1} items per Shop page.',shopPageSizeMin,shopPageSizeMax)}</p>
+          </section>}
         </fieldset>
       </>}
   </div>;

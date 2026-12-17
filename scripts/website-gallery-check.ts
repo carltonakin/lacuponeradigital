@@ -34,7 +34,7 @@ export async function testWebsite(base: string, admin: Client, vendor: Client, g
   assert.equal((await fetch(base+path)).status,404);
   assert.equal((await fetch(base+path,{headers:{Cookie:cookie(admin)}})).status,200);
   const website: Website = {
-    ...original.website,primaryLanguage:'es',branding:{logo:path,favicon:path},theme:{accent:'#203041'},
+    ...original.website,primaryLanguage:'es',shopPageSize:135,branding:{logo:path,favicon:path},theme:{accent:'#203041'},
     elements:{'Home-h1':{text:{text:{es:'Titular de prueba'}}}},
     categories:[...original.website.categories,{slug:'test-child',name:'Test child',label:{es:'Subcategoría'},image:path,
       parent:first.category,visible:true}],
@@ -45,6 +45,9 @@ export async function testWebsite(base: string, admin: Client, vendor: Client, g
   assert.equal((await vendor.call(draft,{website,version:original.version},'PUT')).status,403);
   assert.equal((await guest.call('/admin/website/preview')).status,401);
   assert.equal((await save({...website,theme:{accent:'url(javascript:test)'}},original.version)).status,400);
+  for (const invalid of [99,100.5,251]) {
+    assert.equal((await save({...website,shopPageSize:invalid},original.version)).status,400);
+  }
   const [item] = website.menus.header!;
   assert.equal((await save({...website,menus:{header:[{...item,parent:item.id}]}},original.version)).status,400);
   assert.equal((await save({...website,menus:{header:[{...item,target:{kind:'url',value:'javascript:test'}}]}},original.version)).status,400);
@@ -52,6 +55,8 @@ export async function testWebsite(base: string, admin: Client, vendor: Client, g
   assert.equal(saved.status,200,JSON.stringify(saved.data));
   assert.equal((await save(website,original.version)).status,409);
   assert.deepEqual((await guest.call('/website')).data.website,originalSite);
+  assert.equal(originalSite.shopPageSize,100);
+  assert.equal((await admin.call('/admin/website/preview')).data.website.shopPageSize,135);
   assert.equal((await admin.call('/admin/website/preview')).data.website.branding.logo,path);
   assert.equal((await fetch(base+path)).status,404);
   const published = await admin.call('/admin/website/publish',{version:saved.data.version});
@@ -61,6 +66,7 @@ export async function testWebsite(base: string, admin: Client, vendor: Client, g
   assert.match(publicResponse.headers.get('Cache-Control')||'',/no-store/);
   const publicWebsite = (await publicResponse.json()).website;
   assert.equal(publicWebsite.primaryLanguage,'es');
+  assert.equal(publicWebsite.shopPageSize,135);
   assert.equal(publicWebsite.theme.accent,'#203041');
   assert.equal(publicWebsite.menus.header[0].label.es,'Comprar');
   assert.ok((await guest.call('/bootstrap')).data.categories.some((category: {slug: string;parent: string})=>
@@ -86,6 +92,36 @@ export async function testWebsite(base: string, admin: Client, vendor: Client, g
   assert.equal(restored.status,200,JSON.stringify(restored.data));
   assert.equal((await query('SELECT category FROM Products WHERE id=@id',{id:first.id}))[0].category,first.category);
   assert.match(await (await fetch(base+'/shop',{headers:{'Accept-Language':'es'}})).text(),/<html lang="en">/);
+}
+
+export async function testShopPagination(guest: Client, first: Listing) {
+  const name='Shop pagination '+randomUUID();
+  const ids=Array.from({length:137},()=>randomUUID());
+  await query(`
+    INSERT INTO Products(id,vendorId,name,category,currency,status,createdAt)
+    SELECT CONVERT(uniqueidentifier,value),@vendor,@name,@category,'USD','published',
+      DATEADD(second,CONVERT(int,[key]),SYSUTCDATETIME())
+    FROM OPENJSON(@ids)
+  `,{ids,vendor:first.vendorId,name,category:first.category});
+  try {
+    const path='/products?q='+encodeURIComponent(name)+'&sort=new';
+    const legacy=await guest.call(path);
+    const firstPage=await guest.call(path+'&pageSize=100');
+    const secondPage=await guest.call(path+'&pageSize=100&page=2');
+    const adjusted=await guest.call(path+'&pageSize=135');
+    assert.equal(legacy.data.items.length,12);
+    assert.equal(firstPage.status,200);
+    assert.equal(firstPage.data.total,137);
+    assert.equal(firstPage.data.pages,2);
+    assert.equal(firstPage.data.items.length,100);
+    assert.equal(secondPage.data.items.length,37);
+    assert.equal(new Set([...firstPage.data.items,...secondPage.data.items].map(item=>item.id)).size,137);
+    assert.equal(adjusted.data.items.length,135);
+    assert.equal((await guest.call(path+'&pageSize=99')).status,400);
+    assert.equal((await guest.call(path+'&pageSize=251')).status,400);
+  } finally {
+    await query('DELETE FROM Products WHERE name=@name',{name});
+  }
 }
 
 export async function testMixedGallery(base: string, vendor: Client, other: Client, guest: Client, first: Listing) {

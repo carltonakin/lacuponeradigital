@@ -2,7 +2,7 @@ import {paymentPolicy,paymentValue} from '../payments/runtime.js';
 import {shippingSchema} from './shipping.js';
 import {rentalRules, reservedRentalUnits} from './rentals.js';
 import {approvedImage, cleanupUploads, galleryKeys, legacyGallery, mediaGalleryInput, prepareGallery, readGallery, saveGallery} from '../gallery-media.js';
-import {galleryCover} from '../../shared/website-model.js';
+import {galleryCover, shopPageSizeMax, shopPageSizeMin} from '../../shared/website-model.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { parse as parseCsv } from 'csv-parse/sync';
@@ -203,12 +203,22 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
 }
 export const market=Router();
 market.get('/products',async(req,res)=>{
- const q=z.object({q:z.string().max(100).optional(),category:z.string().max(60).optional(),vendor:z.string().max(80).optional(),sort:z.enum(['featured','new','price-low','price-high']).optional(),availability:z.string().optional(),itemType:itemType.optional(),min:z.coerce.number().min(0).optional(),max:z.coerce.number().min(0).optional(),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(req.query);
+ const q=z.object({
+  q:z.string().max(100).optional(),category:z.string().max(60).optional(),vendor:z.string().max(80).optional(),
+  sort:z.enum(['featured','new','price-low','price-high']).optional(),availability:z.string().optional(),itemType:itemType.optional(),
+  min:z.coerce.number().min(0).optional(),max:z.coerce.number().min(0).optional(),
+  page:z.coerce.number().int().min(1).max(10000).default(1),
+  pageSize:z.coerce.number().int().min(shopPageSizeMin).max(shopPageSizeMax).optional()
+ }).parse(req.query);
  let products=await listProducts("p.status='published' AND v.status='approved' AND (@search IS NULL OR p.name LIKE @search OR p.description LIKE @search OR JSON_VALUE(p.data,'$.translations.es.name') LIKE @search OR JSON_VALUE(p.data,'$.translations.es.description') LIKE @search OR v.name LIKE @search) AND (@category IS NULL OR p.category=@category) AND (@vendor IS NULL OR v.slug=@vendor) AND (@type IS NULL OR p.itemType=@type)",{search:q.q?`%${q.q}%`:null,category:q.category||null,vendor:q.vendor||null,type:q.itemType||null});
  products=products.filter(p=>(q.availability!=='in-stock'||p.variants.some((v:any)=>v.available>0))&&(q.min==null||Number(p.variants[0]?.price)>=q.min)&&(q.max==null||Number(p.variants[0]?.price)<=q.max));
  if(!q.sort||q.sort==='featured')products.sort((a,b)=>Number(b.promoted)-Number(a.promoted));
  if(q.sort==='price-low')products.sort((a,b)=>Number(a.variants[0]?.price)-Number(b.variants[0]?.price));if(q.sort==='price-high')products.sort((a,b)=>Number(b.variants[0]?.price)-Number(a.variants[0]?.price));
- res.json({items:products.slice((q.page-1)*12,q.page*12),total:products.length,page:q.page,pages:Math.ceil(products.length/12)});
+ const pageSize=q.pageSize??12;
+ const pages=Math.ceil(products.length/pageSize);
+ const page=q.pageSize===undefined?q.page:Math.min(q.page,pages||1);
+ const start=(page-1)*pageSize;
+ res.json({items:products.slice(start,start+pageSize),total:products.length,page,pages});
 });
 market.get('/products/:id',async(req,res)=>{const product=(await listProducts("p.id=TRY_CONVERT(uniqueidentifier,@id) AND p.status='published' AND v.status='approved'",{id:req.params.id}))[0];assert(product,'Product not found.',404);res.json({...product,reviews:await query('SELECT name,rating,body,createdAt FROM Reviews WHERE productId=@id ORDER BY createdAt DESC',{id:product.id})});});
 market.get('/stores/:slug',async(req,res)=>{const v=(await query("SELECT v.id,v.name,v.slug,v.description,v.category,v.data,t.published FROM Vendors v LEFT JOIN StoreThemes t ON t.vendorId=v.id WHERE v.slug=@slug AND v.status='approved'",{slug:req.params.slug}))[0];assert(v,'Store not found.',404);res.json({...v,data:parse(v.data),theme:parse(v.published),products:await listProducts("p.vendorId=@id AND p.status='published'",{id:v.id})});});

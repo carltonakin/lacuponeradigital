@@ -6,7 +6,7 @@ process.env.SQL_DATABASE=`LacuponeraDigitalTest_${Date.now()}`;
 process.env.NODE_ENV='test';process.env.DEMO_AUTH_ENABLED='true';process.env.MOCK_PAYMENTS_ENABLED='true';process.env.LACUPONERA_DIGITAL_TEST_IMPORT='true';
 await import('./migrate.js');await import('./seed.js');
 const {app}=await import('../server/index.js');const {query,closeDb}=await import('../server/db.js');const {minor,percent}=await import('../server/money.js');
-const {testWebsite, testMixedGallery, testRepeatGalleryMigration}=await import('./website-gallery-check.js');
+const {testWebsite, testShopPagination, testMixedGallery, testRepeatGalleryMigration}=await import('./website-gallery-check.js');
 const {applyCaptures,releaseOrder}=await import('../server/services/checkout.js');
 const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.on('listening',r));const port=(server.address() as any).port;const base=`http://127.0.0.1:${port}`;
 const results:{name:string;status:string;detail?:string}[]=[];
@@ -250,6 +250,7 @@ try{
    assert.equal(lateOrder.data.groups[0].lines[0].rentalState,'unavailable');
  });
  await test('Website drafts and artwork are private until published, including the default locale', ()=>testWebsite(base,admin,vendor,guest,first));
+ await test('Shop pagination returns complete pages and honors the configured limits', ()=>testShopPagination(guest,first));
  await test('Mixed galleries enforce ownership, preserve media after a failed upload, and promote the next cover', ()=>testMixedGallery(base,vendor,otherVendor,guest,first));
  await test('Repeating the gallery migration preserves website revisions and existing image order', ()=>testRepeatGalleryMigration(guest,first));
  await test('Suspended sellers cannot accept new sales',async()=>{const c=new Client();await c.boot();const r=await admin.call(`/admin/vendors/${first.vendorId}/review`,{status:'suspended',feedback:'Test suspension',trusted:true});assert.equal(r.status,200);assert.equal((await c.call('/cart/items',{variantId:first.variants[0].id,quantity:1})).status,404);});

@@ -16,8 +16,16 @@ export type SiteCategory = {
   slug: string; name: string; label: Localized; image: string|null;
   visible: boolean; parent: string|null;
 };
+export const shopPageSizeMin = 100;
+export const shopPageSizeMax = 250;
+
+export function isShopPageSize(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= shopPageSizeMin && value <= shopPageSizeMax;
+}
+
 export type Website = {
   primaryLanguage: Locale;
+  shopPageSize?: number;
   branding: {logo?: string; favicon?: string};
   theme: Theme;
   sections: Record<string, SiteSection>;
@@ -27,7 +35,7 @@ export type Website = {
   categoryDeletions?: Record<string, string|null>;
 };
 export const defaultWebsite: Website = {
-  primaryLanguage: 'en', branding: {logo:'/logo.svg', favicon:'/logo.svg'},
+  primaryLanguage: 'en', shopPageSize: shopPageSizeMin, branding: {logo:'/logo.svg', favicon:'/logo.svg'},
   theme: {}, sections: {}, elements: {}, menus: {}, categories: null
 };
 

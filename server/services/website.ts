@@ -1,6 +1,6 @@
 import {Router} from 'express';
 import {z} from 'zod';
-import {acyclic, defaultWebsite, locales, menuSlots, safeHref, themeKeys, type SiteCategory, type Website} from '../../shared/website-model.js';
+import {acyclic, defaultWebsite, locales, menuSlots, safeHref, shopPageSizeMax, shopPageSizeMin, themeKeys, type SiteCategory, type Website} from '../../shared/website-model.js';
 import {admin} from '../auth.js';
 import {parse, query, transaction, type Db} from '../db.js';
 import {approvedImage, cleanupUploads, galleryLimits, localizedMediaText} from '../gallery-media.js';
@@ -27,6 +27,7 @@ const category = z.object({
 });
 export const websiteSchema = z.object({
   primaryLanguage:z.enum(locales),
+  shopPageSize:z.number().int().min(shopPageSizeMin).max(shopPageSizeMax).optional(),
   branding:z.object({logo:image.optional(),favicon:image.optional()}),
   theme,sections:z.record(key,section),elements:z.record(key,element),
   menus:z.partialRecord(z.enum(menuSlots),z.array(menu).max(100)),
