@@ -251,6 +251,46 @@ try{
  });
  await test('Website drafts and artwork are private until published, including the default locale', ()=>testWebsite(base,admin,vendor,guest,first));
  await test('Shop pagination returns complete pages and honors the configured limits', ()=>testShopPagination(guest,first));
+ await test('Popular products use paid sales and consented views from distinct sessions',async()=>{
+   const c=new Client(), other=new Client();
+   await c.boot();await other.boot();
+   const event=(client:Client,productId:string,consent=true)=>client.call('/analytics/event',{kind:'product_view',productId,consent});
+   assert.equal((await event(c,first.id,false)).status,400);
+   for (let n=0;n<3;n++) assert.equal((await event(c,first.id)).status,200);
+   for (const client of [c,other]) assert.equal((await event(client,second.id)).status,200);
+   assert.equal((await event(c,randomUUID())).status,200);
+   const popular=await c.call('/products/popular');
+   assert.equal(popular.status,200,JSON.stringify(popular.data));
+   assert.deepEqual(popular.data.mostViewed.map((row:any)=>row.id),[second.id,first.id]);
+   assert.ok(popular.data.bestSellers.some((row:any)=>row.id===second.id));
+ });
+ await test('Account favorites persist and stay scoped to their owner',async()=>{
+   const customer=new Client();
+   await customer.as('customer');
+   assert.equal((await customer.call('/account/wishlist',{productId:first.id,saved:true})).status,200);
+   assert.ok((await customer.boot()).savedProductIds.includes(first.id));
+   assert.deepEqual((await vendor.boot()).savedProductIds,[]);
+   assert.deepEqual((await guest.boot()).savedProductIds,[]);
+   assert.equal((await customer.call('/account/wishlist',{productId:first.id,saved:false})).status,200);
+   assert.deepEqual((await customer.boot()).savedProductIds,[]);
+ });
+ await test('Buy now checks out one cart line and preserves other cart items',async()=>{
+   const c=new Client();await c.boot();
+   const variantId=first.variants[0].id, otherVariant=second.variants[0].id;
+   for (const id of [variantId,otherVariant,variantId]) {
+     assert.equal((await c.call('/cart/items',{variantId:id,quantity:1,increment:true})).status,200);
+   }
+   assert.equal((await c.call('/checkout/quote',{variantId:randomUUID()})).status,400);
+   const selected=await c.call('/checkout/quote',{address,variantId});
+   assert.equal(selected.status,200,JSON.stringify(selected.data));
+   assert.deepEqual(selected.data.groups.flatMap((group:any)=>group.lines.map((line:any)=>[line.variantId,line.quantity])),[[variantId,2]]);
+   const accessToken=randomUUID()+randomUUID();
+   const order=await c.call('/checkout',{address,provider:'mock',accessToken,variantId},'POST',{'Idempotency-Key':randomUUID()});
+   assert.equal(order.status,200,JSON.stringify(order.data));
+   const paid=await c.call(`/orders/${order.data.orderId}/simulate`,{outcome:'success'},'POST',{'X-Order-Access':accessToken});
+   assert.equal(paid.data.state,'paid');
+   assert.deepEqual((await c.call('/cart')).data.items.map((line:any)=>line.variantId),[otherVariant]);
+ });
  await test('Mixed galleries enforce ownership, preserve media after a failed upload, and promote the next cover', ()=>testMixedGallery(base,vendor,otherVendor,guest,first));
  await test('Repeating the gallery migration preserves website revisions and existing image order', ()=>testRepeatGalleryMigration(guest,first));
  await test('Suspended sellers cannot accept new sales',async()=>{const c=new Client();await c.boot();const r=await admin.call(`/admin/vendors/${first.vendorId}/review`,{status:'suspended',feedback:'Test suspension',trusted:true});assert.equal(r.status,200);assert.equal((await c.call('/cart/items',{variantId:first.variants[0].id,quantity:1})).status,404);});

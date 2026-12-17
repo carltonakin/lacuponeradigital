@@ -13,7 +13,7 @@ function shippingAddress(contact: Address) {
   assert(line1 && city && region && postal && country, 'Enter a delivery address for the physical items.');
   return {line1, city, region, postal, country};
 }
-export type QuoteInput={shipping?:Record<string,string>;coupon?:string;address?:Address};
+export type QuoteInput={shipping?:Record<string,string>;coupon?:string;address?:Address;variantId?:string};
 export async function cartItems(cartId:string,target?:Db) {
  const rows=await query(`SELECT ci.quantity,ci.rentalSelection,p.id AS productId,p.vendorId,p.name,p.category,p.currency,p.status,p.itemType,COALESCE(pv.image,p.image) AS image,p.data AS productData,pv.id AS variantId,pv.label,pv.sku,CAST(pv.price AS varchar(32)) AS price,CAST(pv.regularPrice AS varchar(32)) AS regularPrice,CASE WHEN pv.active=0 THEN 0 WHEN p.itemType='digital' AND pv.digitalAssetId IS NOT NULL THEN 99 WHEN p.itemType='digital' THEN 0 ELSE pv.stock-pv.reserved END AS available,v.name AS vendorName,v.slug,v.status AS vendorStatus,v.paymentEligible,v.data AS vendorData FROM CartItems ci JOIN ProductVariants pv ON pv.id=ci.variantId JOIN Products p ON p.id=pv.productId JOIN Vendors v ON v.id=p.vendorId WHERE ci.cartId=@cart ORDER BY v.id,pv.id`,{cart:cartId},target);
  return rows.map(({rentalSelection,...item})=>({
@@ -21,10 +21,12 @@ export async function cartItems(cartId:string,target?:Db) {
  }));
 }
 export async function quote(cartId:string,input:QuoteInput,target?:Db){
- const items=await cartItems(cartId,target); assert(items.length,'Your bag is empty.');assert(items.length<=100,'Too many items in one checkout.');
+ const items=(await cartItems(cartId,target)).filter(item=>!input.variantId||item.variantId===input.variantId.toLowerCase());
+ assert(items.length,'Your bag is empty.');assert(items.length<=100,'Too many items in one checkout.');
  const currencies=new Set(items.map(i=>i.currency));assert(currencies.size===1,'These items use different currencies. Please check out one currency at a time.');const currency=items[0].currency;
  for(const item of items) {
-   assert(item.status==='published' && item.vendorStatus==='approved' && item.paymentEligible, `${item.name} is not currently available to buy.`);
+   assert(item.status==='published' && item.vendorStatus==='approved' && item.paymentEligible && !parse(item.productData).catalogPreview,
+     `${item.name} is not currently available to buy.`);
    if (item.itemType === 'rental') {
      const period = rentalWindow(parse(item.productData).rental, item.rental);
      item.rental = period;

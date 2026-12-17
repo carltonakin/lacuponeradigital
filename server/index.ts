@@ -36,7 +36,11 @@ app.use('/api',rateLimit({windowMs:60000,limit:500,standardHeaders:true,legacyHe
 app.use('/api',(req,res,next)=>{if(['GET','HEAD','OPTIONS'].includes(req.method))return next();const origin=req.get('origin');const allowed=[config.origin,config.checkoutOrigin,...(!config.production?['http://127.0.0.1:5173','http://localhost:3000','http://127.0.0.1:3000']:[])];if(origin&&!allowed.includes(origin)&&!(req.tenant&&origin===`https://${req.hostname}`))return res.status(403).json({error:'Untrusted request origin.'});if(!req.cookies.sw_csrf||req.get('x-csrf-token')!==req.cookies.sw_csrf)return res.status(403).json({error:'Your session needs to be refreshed. Please reload.',code:'csrf'});next();});
 app.get('/api/health',async(_req,res)=>{await query('SELECT 1 AS ready');res.json({ok:true,database:'Microsoft SQL Server',mode:config.production?'production':'development'});});
 app.get('/api/bootstrap',async(req,res)=>{const csrf=req.cookies.sw_csrf||token();res.cookie('sw_csrf',csrf,{httpOnly:true,secure:config.production,sameSite:'lax',path:'/'});res.set('Cache-Control','no-store');const cart=await getCart(req,res);const tenant=req.tenant?(await query('SELECT slug FROM Vendors WHERE id=@id',{id:req.tenant}))[0]?.slug:null;const bannerSettings=normalizeHomepageBannerSettings((await query('SELECT * FROM HomepageBannerSettings WHERE id=1'))[0]);
- res.json({csrf,user:req.user||null,demo:config.demo,currency:paymentPolicy().currency,tenant,categories:(await websiteCategories()).filter(category=>category.visible),vendors:(await query("SELECT v.id,v.name,v.slug,v.description,v.category,v.data,t.published FROM Vendors v LEFT JOIN StoreThemes t ON t.vendorId=v.id WHERE v.status='approved' ORDER BY v.name")).map(v=>({...v,data:parse(v.data),theme:parse(v.published)})),providers:providerInfo(),cart:await cartItems(cart),banners:await query("SELECT id,title,image,mobileImage,alt,href,displayOrder,durationSeconds,zoomEffect,CAST(zoomScale AS float) AS zoomScale FROM Banners WHERE active=1 AND (startsAt IS NULL OR startsAt<=SYSUTCDATETIME()) AND (endsAt IS NULL OR endsAt>SYSUTCDATETIME()) ORDER BY displayOrder,id"),bannerSettings,memberships:req.user?await query('SELECT v.id,v.name,v.slug,m.role FROM VendorMembers m JOIN Vendors v ON v.id=m.vendorId WHERE m.userId=@user',{user:req.user.id}):[]});});
+ const favorites=req.user ? await query<{productId:string}>(`
+   SELECT w.productId FROM Wishlists w JOIN Products p ON p.id=w.productId JOIN Vendors v ON v.id=p.vendorId
+   WHERE w.userId=@user AND p.status='published' AND v.status='approved' ORDER BY p.createdAt DESC,p.id
+ `,{user:req.user.id}) : [];
+ res.json({csrf,user:req.user||null,demo:config.demo,currency:paymentPolicy().currency,tenant,categories:(await websiteCategories()).filter(category=>category.visible),vendors:(await query("SELECT v.id,v.name,v.slug,v.description,v.category,v.data,t.published FROM Vendors v LEFT JOIN StoreThemes t ON t.vendorId=v.id WHERE v.status='approved' ORDER BY v.name")).map(v=>({...v,data:parse(v.data),theme:parse(v.published)})),providers:providerInfo(),cart:await cartItems(cart),savedProductIds:favorites.map(favorite=>favorite.productId),banners:await query("SELECT id,title,image,mobileImage,alt,href,displayOrder,durationSeconds,zoomEffect,CAST(zoomScale AS float) AS zoomScale FROM Banners WHERE active=1 AND (startsAt IS NULL OR startsAt<=SYSUTCDATETIME()) AND (endsAt IS NULL OR endsAt>SYSUTCDATETIME()) ORDER BY displayOrder,id"),bannerSettings,memberships:req.user?await query('SELECT v.id,v.name,v.slug,m.role FROM VendorMembers m JOIN Vendors v ON v.id=m.vendorId WHERE m.userId=@user',{user:req.user.id}):[]});});
 const authLimit=rateLimit({windowMs:15*60000,limit:30,standardHeaders:true,legacyHeaders:false});
 app.post('/api/auth/register',authLimit,async(req,res)=>{const p=z.object({name:z.string().min(2).max(120),email:z.email().max(254),password:z.string().min(12).max(128)}).parse(req.body);res.json(await register(p,res));});
 app.post('/api/auth/login',authLimit,async(req,res)=>{const p=z.object({email:z.email(),password:z.string().max(128)}).parse(req.body);const u=(await query('SELECT * FROM Users WHERE email=@email',{email:p.email.toLowerCase()}))[0];assert(u&&await bcrypt.compare(p.password,u.passwordHash),'Email or password is incorrect.',401);await signIn(res,u.id);res.json({ok:true});});
@@ -45,39 +49,45 @@ app.post('/api/auth/demo',async(req,res)=>{assert(config.demo&&!config.productio
 app.post('/api/auth/verify',async(req,res)=>{const value=z.string().min(30).max(100).parse(req.body.token);await transaction(async tx=>{const t=(await query("UPDATE AccessTokens SET usedAt=SYSUTCDATETIME() OUTPUT inserted.resourceId WHERE tokenHash=@hash AND purpose='verify_email' AND usedAt IS NULL AND expiresAt>SYSUTCDATETIME()",{hash:hash(value)},tx))[0];assert(t,'Verification link is invalid, expired or already used.');await query('UPDATE Users SET verified=1 WHERE id=@id',{id:t.resourceId},tx);});res.json({ok:true});});
 app.get('/api/cart',async(req,res)=>res.json({items:await cartItems(await getCart(req,res))}));
 app.post('/api/cart/items', async (req, res) => {
-  const input = z.object({variantId: z.uuid(), quantity: z.number().int().min(0).max(99), rental: rentalSelection.optional()}).parse(req.body);
+  const input = z.object({
+    variantId:z.uuid(),quantity:z.number().int().min(0).max(99),rental:rentalSelection.optional(),
+    increment:z.boolean().optional()
+  }).parse(req.body);
   const cart = await getCart(req, res);
   await transaction(async tx => {
     const params = {cart, variant: input.variantId};
+    let quantity = input.quantity;
     let selection = null;
-    if (input.quantity) {
+    if (quantity) {
       const [variant] = await query(`
         SELECT CASE WHEN p.itemType='digital' THEN 99 ELSE pv.stock-pv.reserved END AS available,
           p.itemType,p.data,v.id AS vendorId
         FROM ProductVariants pv JOIN Products p ON p.id=pv.productId JOIN Vendors v ON v.id=p.vendorId
         WHERE pv.id=@variant AND pv.active=1 AND (p.itemType<>'digital' OR pv.digitalAssetId IS NOT NULL)
           AND p.status='published' AND v.status='approved' AND v.paymentEligible=1
+          AND COALESCE(JSON_VALUE(p.data,'$.catalogPreview'),'false')<>'true'
       `, params, tx);
       assert(variant, 'This item is unavailable.', 404);
       assert(!req.tenant || req.tenant===variant.vendorId, 'This item belongs to another store.', 403);
-      assert(variant.available >= input.quantity, 'Requested quantity is not available.', 409);
+      const [existing] = await query('SELECT quantity,rentalSelection FROM CartItems WITH(UPDLOCK,HOLDLOCK) WHERE cartId=@cart AND variantId=@variant', params, tx);
+      if (input.increment && variant.itemType!=='rental') quantity += existing?.quantity??0;
+      assert(quantity<=99 && variant.available>=quantity, 'Requested quantity is not available.', 409);
       if (variant.itemType === 'rental') {
-        const [existing] = await query('SELECT rentalSelection FROM CartItems WHERE cartId=@cart AND variantId=@variant', params, tx);
         const period = rentalWindow(parse(variant.data).rental, input.rental ?? (parse(existing?.rentalSelection, null) || undefined));
         const available = await rentalCapacity(input.variantId, new Date(period.startsAt), new Date(period.endsAt), tx);
-        assert(available >= input.quantity, 'Requested quantity is unavailable for these rental dates.', 409);
+        assert(available >= quantity, 'Requested quantity is unavailable for these rental dates.', 409);
         selection = period;
       }
     }
     await query('DELETE FROM CartItems WHERE cartId=@cart AND variantId=@variant', params, tx);
-    if (input.quantity) await query('INSERT INTO CartItems(cartId,variantId,quantity,rentalSelection) VALUES(@cart,@variant,@qty,@rental)',
-      {...params, qty: input.quantity, rental: selection}, tx);
+    if (quantity) await query('INSERT INTO CartItems(cartId,variantId,quantity,rentalSelection) VALUES(@cart,@variant,@qty,@rental)',
+      {...params, qty: quantity, rental: selection}, tx);
     await query('UPDATE Carts SET updatedAt=SYSUTCDATETIME() WHERE id=@id', {id:cart}, tx);
   });
   res.json({items: await cartItems(cart)});
 });
 const address=z.object({name:z.string().trim().min(2).max(120),email:z.email().max(254),line1:z.string().trim().min(4).max(200).optional(),line2:z.string().max(200).optional(),city:z.string().trim().min(2).max(100).optional(),region:z.string().trim().min(1).max(100).optional(),postal:z.string().trim().min(2).max(20).optional(),country:z.string().regex(/^[A-Z]{2}$/).optional()});
-const quoteInput=z.object({address:address.optional(),shipping:z.record(z.string(),z.enum(['standard','express','pickup'])).optional(),coupon:z.string().max(40).optional()});
+const quoteInput=z.object({address:address.optional(),shipping:z.record(z.string(),z.enum(['standard','express','pickup'])).optional(),coupon:z.string().max(40).optional(),variantId:z.uuid().optional()});
 app.post('/api/checkout/quote',async(req,res)=>res.json(await quote(await getCart(req,res),quoteInput.parse(req.body))));
 app.post('/api/checkout',async(req,res)=>{assert(!req.tenant,'Continue to secure Lacuponera Digital checkout using cart handoff.');const p=quoteInput.extend({address,provider:z.enum(['stripe','paypal','mock']),accessToken:z.string().min(40).max(100),referral:z.string().max(50).optional()}).parse(req.body);const key=z.string().min(20).max(100).parse(req.get('idempotency-key'));res.json(await createCheckout(await getCart(req,res),req.user?.id||null,p,key));});
 app.get('/api/orders/:id',async(req,res)=>res.json(await orderDetails(await requireOrderAccess(String(req.params.id),req.get('x-order-access'),req.user?.id))));
@@ -90,7 +100,18 @@ app.post('/api/admin/returns/:id/refund',async(req,res)=>{const u=admin(req,['ho
 app.get('/api/account',async(req,res)=>{const u=authenticated(req);res.json({orders:await query('SELECT id,currency,paymentState,createdAt,snapshot FROM Orders WHERE userId=@user ORDER BY createdAt DESC',{user:u.id}),wishlist:await listProducts("p.id IN (SELECT productId FROM Wishlists WHERE userId=@user) AND p.status='published'",{user:u.id}),points:(await query('SELECT COALESCE(SUM(points),0) AS points FROM LoyaltyTransactions WHERE userId=@user',{user:u.id}))[0].points,referral:(await query('SELECT code FROM Referrals WHERE userId=@user',{user:u.id}))[0]?.code||null});});
 app.post('/api/account/wishlist',async(req,res)=>{const u=authenticated(req);const p=z.object({productId:z.uuid(),saved:z.boolean()}).parse(req.body);await transaction(async tx=>{await query('DELETE FROM Wishlists WHERE userId=@user AND productId=@product',{user:u.id,product:p.productId},tx);if(p.saved)await query('INSERT INTO Wishlists(userId,productId) VALUES(@user,@product)',{user:u.id,product:p.productId},tx);});res.json({ok:true});});
 app.post('/api/account/referral',async(req,res)=>{const u=authenticated(req);assert(u.verified,'Verify your email first.');let ref=(await query('SELECT code FROM Referrals WHERE userId=@user',{user:u.id}))[0];if(!ref){ref={code:token().slice(0,10)};await query('INSERT INTO Referrals(id,userId,code) VALUES(@id,@user,@code)',{id:id(),user:u.id,code:ref.code});}res.json(ref);});
-app.post('/api/cart/handoff',async(req,res)=>{const cartId=await getCart(req,res);const value=token();const items=await cartItems(cartId);assert(items.length,'Your bag is empty.');await query("INSERT INTO AccessTokens(id,tokenHash,purpose,data,expiresAt) VALUES(@id,@hash,'cart_handoff',@data,DATEADD(minute,5,SYSUTCDATETIME()))",{id:id(),hash:hash(value),data:items.map(i=>({variantId:i.variantId,quantity:i.quantity,rental:i.rental}))});res.json({url:`${config.checkoutOrigin}/handoff?token=${value}`});});
+app.post('/api/cart/handoff',async(req,res)=>{
+ const {variantId}=z.object({variantId:z.uuid().optional()}).parse(req.body??{});
+ const cartId=await getCart(req,res);
+ const value=token();
+ const items=(await cartItems(cartId)).filter(item=>!variantId||item.variantId===variantId.toLowerCase());
+ assert(items.length,'Your bag is empty.');
+ await query("INSERT INTO AccessTokens(id,tokenHash,purpose,data,expiresAt) VALUES(@id,@hash,'cart_handoff',@data,DATEADD(minute,5,SYSUTCDATETIME()))",
+   {id:id(),hash:hash(value),data:items.map(item=>({variantId:item.variantId,quantity:item.quantity,rental:item.rental}))});
+ const search=new URLSearchParams({token:value});
+ if (variantId) search.set('variant',variantId.toLowerCase());
+ res.json({url:`${config.checkoutOrigin}/handoff?${search}`});
+});
 app.post('/api/cart/handoff/accept',async(req,res)=>{assert(!req.tenant,'Handoff must be accepted on the central checkout.');const cartId=await getCart(req,res);await transaction(async tx=>{const t=(await query("UPDATE AccessTokens SET usedAt=SYSUTCDATETIME() OUTPUT inserted.data WHERE tokenHash=@hash AND purpose='cart_handoff' AND usedAt IS NULL AND expiresAt>SYSUTCDATETIME()",{hash:hash(z.string().min(30).parse(req.body.token))},tx))[0];assert(t,'Handoff link is expired or already used.');for(const item of parse<any[]>(t.data,[])){await query('DELETE FROM CartItems WHERE cartId=@cart AND variantId=@variant',{cart:cartId,variant:item.variantId},tx);await query('INSERT INTO CartItems(cartId,variantId,quantity,rentalSelection) VALUES(@cart,@variant,@qty,@rental)',{cart:cartId,variant:item.variantId,qty:item.quantity,rental:item.rental||null},tx);}});res.json({ok:true});});
 app.post('/api/cart/recovery-consent',async(req,res)=>{const p=z.object({consent:z.boolean(),email:z.email()}).parse(req.body);await query('UPDATE Carts SET consent=@consent,email=@email WHERE id=@id',{id:await getCart(req,res),...p});res.json({ok:true});});
 app.use('/api',websiteRouter,galleryRouter);

@@ -112,7 +112,7 @@ export const templateSections: TemplateSection[] = [
   ]},
   {...{"page":"Home","path":"/","id":"Home-section-3","label":"section"}, elements: [
     {id:"Home-SectionHead-2","label":"WORTH A SECOND LOOK","fields":[{id:"tag","source":"WORTH A SECOND LOOK"},{id:"title","source":"Your next favorite is right here."},{id:"link","source":"Shop all finds"}],"href":"/shop"},
-    {id:"Home-span-active","label":"Trending now","fields":[{id:"text","source":"Trending now"}]},
+    {id:"Home-span-active","label":"Featured finds","fields":[{id:"text","source":"Featured finds"}]},
     {id:"Home-Link","label":"Just landed","fields":[{id:"text","source":"Just landed"}],"href":"/shop?sort=new"},
     {id:"Home-Link-2","label":"Little luxuries","fields":[{id:"text","source":"Little luxuries"}],"href":"/shop?sort=price-low"},
     {id:"Home-span-tab-note","label":"Good taste. Great discoveries.","fields":[{id:"text","source":"Good taste. Great discoveries."}]}
@@ -123,6 +123,16 @@ export const templateSections: TemplateSection[] = [
   {page:"Home",path:"/",id:"Home-recently-viewed",label:"Recently viewed",elements:[
     {id:"Home-recently-viewed-title",label:"Recently viewed",fields:[{id:"text",source:"Recently viewed"}]},
     {id:"Home-recently-viewed-clear",label:"Clear history",fields:[{id:"text",source:"Clear history"}]}
+  ]},
+  {page:"Home",path:"/",id:"Home-best-sellers",label:"Best sellers",elements:[
+    {id:"Home-best-sellers-title",label:"Best sellers",fields:[{id:"text",source:"Best sellers"}]}
+  ]},
+  {page:"Home",path:"/",id:"Home-most-viewed",label:"Most viewed",elements:[
+    {id:"Home-most-viewed-title",label:"Most viewed",fields:[{id:"text",source:"Most viewed"}]}
+  ]},
+  {page:"Home",path:"/",id:"Home-favorites",label:"Your favorites",elements:[
+    {id:"Home-favorites-title",label:"Your favorites",fields:[{id:"text",source:"Your favorites"}]},
+    {id:"Home-favorites-link",label:"See all favorites",fields:[{id:"text",source:"See all favorites"}]}
   ]},
   {page:"Home",path:"/",id:"Home-category-products",label:"Homepage product categories",elements:[
     {id:"Home-category-products-link",label:"Shop all",fields:[{id:"text",source:"Shop all"}]}
@@ -161,8 +171,9 @@ export const templateSections: TemplateSection[] = [
     {id:"ProductCard-span-product-badge-2","label":"Promoted","fields":[{id:"text","source":"Promoted"}]},
     {id:"ProductCard-span-product-badge-3","label":"A good find","fields":[{id:"text","source":"A good find"}]},
     {id:"ProductCard-span-product-badge-4","label":"Back soon","fields":[{id:"text","source":"Back soon"}]},
-    {id:"ProductCard-Link-quick-add","label":"View listing","fields":[{id:"text","source":"View listing"},{id:"text-1","source":"Choose rental dates"},{id:"text-2","source":"Choose an option"}]},
-    {id:"ProductCard-button-quick-add","label":"Add {0} to bag","fields":[{id:"aria-label","source":"Add {0} to bag"},{id:"text","source":"Out of stock"}]},
+    {id:"ProductCard-checkout-unavailable","label":"Checkout unavailable","fields":[{id:"text","source":"Checkout unavailable"}]},
+    {id:"ProductCard-add-cart","label":"Add to cart","fields":[{id:"text","source":"Add to cart"},{id:"aria-label","source":"Add {0} to cart"}]},
+    {id:"ProductCard-buy-now","label":"Buy now","fields":[{id:"text","source":"Buy now"},{id:"aria-label","source":"Buy {0} now"}]},
     {id:"ProductCard-span-listing-card-type","label":"Service","fields":[{id:"text","source":"Service"}]},
     {id:"ProductCard-span-listing-card-type-2","label":"Digital download","fields":[{id:"text","source":"Digital download"}]},
     {id:"ProductCard-span-listing-card-type-3","label":"Rental","fields":[{id:"text","source":"Rental"}]}
@@ -238,7 +249,8 @@ export const templateSections: TemplateSection[] = [
     {id:"Product-p-muted-2","label":"This sample listing is available for browsing only.","fields":[{id:"text","source":"This sample listing is available for browsing only."}]},
     {id:"Product-button","label":"Decrease quantity","fields":[{id:"aria-label","source":"Decrease quantity"}]},
     {id:"Product-button-2","label":"Increase quantity","fields":[{id:"aria-label","source":"Increase quantity"}]},
-    {id:"Product-button-btn","label":"Add rental to bag","fields":[{id:"text","source":"Add rental to bag"},{id:"text-1","source":"Add to bag"}]},
+    {id:"Product-button-btn","label":"Add to cart","fields":[{id:"text-1","source":"Add to cart"}]},
+    {id:"Product-buy-now","label":"Buy now","fields":[{id:"text","source":"Buy now"}]},
     {id:"Product-button-icon-btn","label":"Save to wishlist","fields":[{id:"aria-label","source":"Save to wishlist"}]},
     {id:"Product-Link-text-link","label":"Get to know","fields":[{id:"text","source":"Get to know"}]}
   ]},

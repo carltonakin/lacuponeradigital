@@ -57,7 +57,8 @@ export async function listProducts(where="p.status='published' AND v.status='app
   const variants = await query(`
     SELECT pv.id,pv.productId,pv.sku,pv.label,CAST(pv.price AS varchar(32)) AS price,
       CAST(pv.regularPrice AS varchar(32)) AS regularPrice,pv.stock,pv.reserved,
-      CASE WHEN p.itemType='digital' THEN 99 ELSE pv.stock-pv.reserved END AS available,pv.image
+      CASE WHEN p.itemType='digital' AND pv.digitalAssetId IS NOT NULL THEN 99
+        WHEN p.itemType='digital' THEN 0 ELSE pv.stock-pv.reserved END AS available,pv.image
       ${seller ? ',pv.digitalAssetId,a.filename AS digitalFilename' : ''}
     FROM ProductVariants pv JOIN Products p ON p.id=pv.productId
     ${seller ? 'LEFT JOIN DigitalAssets a ON a.id=pv.digitalAssetId' : ''}
@@ -219,6 +220,39 @@ market.get('/products',async(req,res)=>{
  const page=q.pageSize===undefined?q.page:Math.min(q.page,pages||1);
  const start=(page-1)*pageSize;
  res.json({items:products.slice(start,start+pageSize),total:products.length,page,pages});
+});
+market.get('/products/popular',async(_req,res)=>{
+  const [sales,views]=await Promise.all([
+    query<{id:string}>(`
+      SELECT TOP 8 p.id
+      FROM Orders o JOIN VendorOrders vo ON vo.orderId=o.id
+      JOIN OrderItems oi ON oi.vendorOrderId=vo.id JOIN ProductVariants pv ON pv.id=oi.variantId
+      JOIN Products p ON p.id=pv.productId JOIN Vendors v ON v.id=p.vendorId
+      WHERE o.createdAt>=DATEADD(day,-30,SYSUTCDATETIME()) AND vo.paymentState='paid'
+        AND (@demo=1 OR o.provider<>'mock') AND p.status='published' AND v.status='approved'
+        AND oi.quantity>oi.refundedQuantity AND oi.quantity>oi.cancelledQuantity
+      GROUP BY p.id
+      ORDER BY SUM(CONVERT(bigint,oi.quantity)-CASE WHEN oi.refundedQuantity>oi.cancelledQuantity
+        THEN oi.refundedQuantity ELSE oi.cancelledQuantity END) DESC, p.id
+    `,{demo:!config.production&&config.mock}),
+    query<{id:string}>(`
+      SELECT TOP 8 p.id
+      FROM AnalyticsEvents e JOIN Products p ON p.id=e.productId JOIN Vendors v ON v.id=p.vendorId
+      WHERE e.kind='product_view' AND e.createdAt>=DATEADD(day,-30,SYSUTCDATETIME())
+        AND p.status='published' AND v.status='approved'
+      GROUP BY p.id ORDER BY COUNT(DISTINCT e.sessionHash) DESC, p.id
+    `)
+  ]);
+  const ids=[...new Set([...sales,...views].map(row=>row.id))];
+  const products=ids.length ? await listProducts(`
+    p.status='published' AND v.status='approved' AND p.id IN
+      (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids))
+  `,{ids}) : [];
+  const byId=new Map(products.map(product=>[product.id,product]));
+  res.json({
+    bestSellers:sales.map(row=>byId.get(row.id)).filter(Boolean),
+    mostViewed:views.map(row=>byId.get(row.id)).filter(Boolean)
+  });
 });
 market.get('/products/:id',async(req,res)=>{const product=(await listProducts("p.id=TRY_CONVERT(uniqueidentifier,@id) AND p.status='published' AND v.status='approved'",{id:req.params.id}))[0];assert(product,'Product not found.',404);res.json({...product,reviews:await query('SELECT name,rating,body,createdAt FROM Reviews WHERE productId=@id ORDER BY createdAt DESC',{id:product.id})});});
 market.get('/stores/:slug',async(req,res)=>{const v=(await query("SELECT v.id,v.name,v.slug,v.description,v.category,v.data,t.published FROM Vendors v LEFT JOIN StoreThemes t ON t.vendorId=v.id WHERE v.slug=@slug AND v.status='approved'",{slug:req.params.slug}))[0];assert(v,'Store not found.',404);res.json({...v,data:parse(v.data),theme:parse(v.published),products:await listProducts("p.vendorId=@id AND p.status='published'",{id:v.id})});});

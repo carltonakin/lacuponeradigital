@@ -4,7 +4,7 @@ import {stageCategory} from './website.js';
 import {z} from 'zod';
 import {query,transaction,parse} from '../db.js';
 import {authenticated,admin,vendorScope,audit} from '../auth.js';
-import {id,assert} from '../util.js';
+import {id,assert,hash} from '../util.js';
 import {amount,minor,percent,resolveRule,type Rule} from '../money.js';
 import {requireOrderAccess} from './checkout.js';
 export const operations=Router();
@@ -17,5 +17,24 @@ operations.delete('/vendor/members/:id',async(req,res)=>{const vendor=await vend
 operations.post('/admin/staff',async(req,res)=>{const actor=admin(req);const p=z.object({email:z.email(),role:z.enum(['host_support','host_finance','customer'])}).parse(req.body);const user=(await query('SELECT id,role FROM Users WHERE email=@email',{email:p.email.toLowerCase()}))[0];assert(user,'User must register first.',404);assert(user.id!==actor.id&&user.role!=='host_admin','Host administrators cannot be changed by this endpoint.');await query('UPDATE Users SET role=@role WHERE id=@id',{id:user.id,role:p.role});await audit(actor.id,'host.staff.update',user.id,{role:p.role});res.json({ok:true});});
 operations.post('/admin/providers/:provider',async(req,res)=>{const actor=admin(req);const provider=z.enum(['stripe','paypal','mock']).parse(req.params.provider);const p=z.object({enabled:z.boolean(),currencies:z.array(z.string().regex(/^[A-Z]{3}$/)).max(100)}).parse(req.body);await query('IF EXISTS(SELECT 1 FROM ProviderSettings WHERE provider=@provider) UPDATE ProviderSettings SET enabled=@enabled,currencies=@currencies,updatedAt=SYSUTCDATETIME() WHERE provider=@provider ELSE INSERT INTO ProviderSettings(provider,enabled,currencies) VALUES(@provider,@enabled,@currencies)',{provider,...p});await audit(actor.id,'provider.checkout_settings',provider,p);res.json({ok:true});});
 operations.post('/admin/categories',async(req,res)=>{const actor=admin(req);const p=z.object({slug:z.string().regex(/^[a-z0-9-]{2,60}$/),name:z.string().min(2).max(80),image:z.string().regex(/^https:\/\/images\.unsplash\.com\//).max(1000)}).parse(req.body);await stageCategory(actor.id,p);res.json({ok:true});});
-operations.post('/analytics/event',async(req,res)=>{const p=z.object({kind:z.enum(['product_view','add_to_cart','checkout_start']),consent:z.literal(true),vendorId:z.uuid().optional()}).parse(req.body);const sessionHash=(await import('../util.js')).hash(req.cookies.sw_cart||req.cookies.sw_csrf);await query('INSERT INTO AnalyticsEvents(id,sessionHash,kind,vendorId) VALUES(@id,@session,@kind,@vendor)',{id:id(),session:sessionHash,kind:p.kind,vendor:p.vendorId||null});res.json({ok:true});});
+operations.post('/analytics/event',async(req,res)=>{
+  const event=z.object({
+    kind:z.enum(['product_view','add_to_cart','checkout_start']),consent:z.literal(true),
+    productId:z.uuid().optional(),vendorId:z.uuid().optional()
+  }).parse(req.body);
+  const session=hash(req.cookies.sw_cart||req.cookies.sw_csrf);
+  if (event.kind==='product_view' && event.productId) {
+    await query(`
+      INSERT INTO AnalyticsEvents(id,sessionHash,kind,vendorId,productId)
+      SELECT @id,@session,'product_view',v.id,p.id
+      FROM Products p JOIN Vendors v ON v.id=p.vendorId
+      WHERE p.id=@product AND p.status='published' AND v.status='approved'
+        AND (@tenant IS NULL OR v.id=@tenant)
+    `,{id:id(),session,product:event.productId,tenant:req.tenant??null});
+  } else {
+    await query('INSERT INTO AnalyticsEvents(id,sessionHash,kind,vendorId) VALUES(@id,@session,@kind,@vendor)',
+      {id:id(),session,kind:event.kind,vendor:event.vendorId??null});
+  }
+  res.json({ok:true});
+});
 operations.get('/admin/analytics',async(req,res)=>{admin(req,['host_admin','host_finance']);const events=await query('SELECT kind,COUNT(*) AS events,COUNT(DISTINCT sessionHash) AS sessions FROM AnalyticsEvents WHERE createdAt>=DATEADD(day,-30,SYSUTCDATETIME()) GROUP BY kind');const sales=await query("SELECT o.provider,o.currency,COUNT(DISTINCT o.id) AS orders,CAST(SUM(vo.total) AS varchar(40)) AS paidOrderValue,CAST(SUM(vo.commission) AS varchar(40)) AS commission FROM Orders o JOIN VendorOrders vo ON vo.orderId=o.id WHERE vo.paymentState='paid' AND o.createdAt>=DATEADD(day,-30,SYSUTCDATETIME()) GROUP BY o.provider,o.currency");res.json({window:'Last 30 rolling days, UTC',events,sales,definition:'Payment-confirmed suborders only; mock provider separated; paid order value includes shipping and tax. Consent-based funnel is not a census of all visitors.'});});

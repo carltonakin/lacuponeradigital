@@ -20,3 +20,43 @@
 .rental-period span { display: block; }
 .rental-choices { margin: 1rem 0; }
 .catalog-filter { display: inline-flex; align-items: center; gap: 8px; }
+.quick-add.card-purchase {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+  transform: none;
+  background: var(--brand-tint);
+}
+
+.card-purchase > :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 5px 4px;
+  background: #fffef6;
+  color: var(--brand-link);
+  text-align: center;
+  font-size: clamp(10px, 1.1vw, 13px);
+  line-height: 1.2;
+}
+
+.card-purchase > .card-buy-now {
+  background: var(--brand-accent);
+  color: var(--site-text, var(--palette-text));
+}
+
+.card-purchase > :focus-visible {
+  outline-offset: -3px;
+}
+
+.card-purchase > :disabled {
+  opacity: .66;
+}
+
+.purchase-options {
+  scroll-margin-top: 24px;
+}
