@@ -5,7 +5,7 @@ import {api} from './api';
 import {t,translate} from './i18n';
 import {imageAccept, uploadGalleryFile} from './ListingMediaEditor';
 import {templateSections} from './website-elements';
-import {applyWebsite,websiteDefaultColors} from './website-view';
+import {applyWebsite,homepageCategorySection,websiteDefaultColors} from './website-view';
 
 type WorkspaceData = {website: Website; version: number; revision: number; usage: Record<string, number>};
 const pageTargets = [
@@ -195,7 +195,9 @@ function Categories({website, change, usage, onBusy}: {
     }
     const categoryDeletions = Object.fromEntries(Object.entries(website.categoryDeletions||{}).map(([old,target])=>
       [old,target===item.slug?replacement:target]));
-    change({...website,categories,menus,categoryDeletions:{...categoryDeletions,[item.slug]:replacement}});
+    const sections = {...website.sections};
+    delete sections[homepageCategorySection(item.slug)];
+    change({...website,categories,menus,sections,categoryDeletions:{...categoryDeletions,[item.slug]:replacement}});
   }
   return <section className="panel website-admin-panel">
     <h2>{t('Categories')}</h2>
@@ -215,6 +217,7 @@ function Categories({website, change, usage, onBusy}: {
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {items.map((item,index) => {
+      const homeSection = homepageCategorySection(item.slug);
       const parents = items.filter(target=>target!==item && acyclic(items.map(row=>({
         id:row.slug,parent:row===item?target.slug:row.parent
       }))));
@@ -232,6 +235,12 @@ function Categories({website, change, usage, onBusy}: {
           </select></Field>
         </div>
         <label className="checkbox"><input type="checkbox" checked={item.visible} onChange={event => update(item.slug,{visible:event.target.checked})}/>{t('Visible')}</label>
+        <label className="checkbox">
+          <input type="checkbox" checked={!website.sections[homeSection]?.hidden}
+            onChange={event=>change({...website,sections:{...website.sections,
+              [homeSection]:{...website.sections[homeSection],hidden:!event.target.checked}}})}/>
+          {t('Show this category’s products on the homepage')}
+        </label>
         <Ordering index={index} size={items.length} onMove={shift => setItems(moveItem(items,index,shift))} onDelete={() => remove(item)}/>
       </details>;
     })}

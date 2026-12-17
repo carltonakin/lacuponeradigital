@@ -26,6 +26,8 @@
 .website-mobile-menu > .nav-vendors { display: inline-block; margin-top: 12px; }
 .seller-feature.vendor-directory-callout { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .vendor-directory-callout .text-link { justify-self: start; }
+.vendor-storefront { margin-bottom: 20px; }
+.vendor-storefront p { margin-bottom: 0; }
 .vendor-directory .vendor-card { padding: 0; border: 1px solid var(--line); }
 .vendor-card-art {
   display: grid;

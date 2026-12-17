@@ -120,6 +120,13 @@ export const templateSections: TemplateSection[] = [
   {...{"page":"Home","path":"/","id":"Home-product-grid","label":"product grid"}, elements: [
 
   ]},
+  {page:"Home",path:"/",id:"Home-recently-viewed",label:"Recently viewed",elements:[
+    {id:"Home-recently-viewed-title",label:"Recently viewed",fields:[{id:"text",source:"Recently viewed"}]},
+    {id:"Home-recently-viewed-clear",label:"Clear history",fields:[{id:"text",source:"Clear history"}]}
+  ]},
+  {page:"Home",path:"/",id:"Home-category-products",label:"Homepage product categories",elements:[
+    {id:"Home-category-products-link",label:"Shop all",fields:[{id:"text",source:"Shop all"}]}
+  ]},
   {...{"page":"Home","path":"/","id":"Home-section-4","label":"section"}, elements: [
     {id:"Home-span-eyebrow-3","label":"REAL PEOPLE. REALLY GOOD THINGS.","fields":[{id:"text","source":"REAL PEOPLE. REALLY GOOD THINGS."}]},
     {id:"Home-h2-3","label":"Meet the stores","fields":[{id:"text","source":"Meet the stores"},{id:"text-1","source":"behind your favorites."}]},

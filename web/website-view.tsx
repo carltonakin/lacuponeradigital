@@ -122,6 +122,8 @@ export function categoryTitle(category: {name: string;label?: SiteCategory['labe
   return localized(category.label,language,current.primaryLanguage,existing);
 }
 
+export function homepageCategorySection(slug: string) { return `Home-category-products-${slug}`; }
+
 export function websiteMenu(slot: MenuSlot) { return current.menus[slot]; }
 export function menuHref(item: MenuItem) { return item.target.value; }
 
