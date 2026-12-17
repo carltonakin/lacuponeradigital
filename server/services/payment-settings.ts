@@ -4,13 +4,14 @@ import {admin,vendorScope,audit} from '../auth.js';
 import {query} from '../db.js';
 import {assert,AppError} from '../util.js';
 import {paymentSettingsView,savePaymentSettings} from '../payments/settings.js';
-import {providerInfo,stripeClient,paypalAccess} from '../payments/providers.js';
-import {paymentPolicy,paymentValue} from '../payments/runtime.js';
+import {demoCheckoutAvailable,providerInfo,stripeClient,paypalAccess} from '../payments/providers.js';
+import {paymentControl,paymentPolicy,paymentValue} from '../payments/runtime.js';
 import {refreshVendorPaymentAccount,syncVendorPaymentEligibility,vendorPaymentView} from '../payments/vendors.js';
 export const paymentSettings=Router();
 const providerName=z.enum(['stripe','paypal']);
 paymentSettings.get('/admin/payment-settings',async(req,res)=>{
-  admin(req);res.set('Cache-Control','no-store');res.json({...await paymentSettingsView(),providers:providerInfo(),liveReady:paymentPolicy().liveReady});
+  admin(req);res.set('Cache-Control','no-store');res.json({...await paymentSettingsView(),providers:providerInfo(),
+    liveReady:paymentPolicy().liveReady,demoCheckout:{enabled:paymentControl('demo').enabled,available:demoCheckoutAvailable()}});
 });
 paymentSettings.put('/admin/payment-settings/:scope',async(req,res)=>{
   const actor=admin(req),scope=z.enum(['marketplace','stripe','paypal']).parse(req.params.scope);

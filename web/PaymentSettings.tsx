@@ -39,6 +39,22 @@ export function HostPaymentSettings({action}:{action:any}){
  return <section className="payment-settings"><ErrorBox error={error}/>{!data?<p>{t("Loading payment settings…")}</p>:<>
   <div className="notice"><ShieldCheck size={18}/> {t("Configure checkout here. Credentials are encrypted and never displayed after saving. Commission rates remain in Settings.")} <strong>{data.liveReady?t("Live policy confirmations complete."):t("Live payments require the confirmations below.")}</strong></div>
   {!!data.errors.length&&<ErrorBox error="Saved credentials could not be unlocked. Restore the site’s private payment encryption key before enabling payments."/>}
+  <div className="panel">
+   <h2>{t("Demo checkout")}</h2>
+   <p>{t("Shoppers can try a simulated payment. No money is charged and no order is sent to sellers.")}</p>
+   {data.demoCheckout?.enabled&&!data.demoCheckout.available&&<p className="muted">{t("Demo checkout pauses when a live payment provider is available.")}</p>}
+   <button type="button" className="btn secondary" onClick={async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    setError('');
+    try {
+     await action('/admin/providers/demo',{enabled:!data.demoCheckout?.enabled,currencies:[]});
+     await reload();
+     await shop.refresh();
+    } catch(error:any) { setError(error.message); }
+    finally { button.disabled=false; }
+   }}>{t(data.demoCheckout?.enabled?"Turn off demo checkout":"Turn on demo checkout")}</button>
+  </div>
   {['marketplace','stripe','paypal'].map(scope=><PaymentSettingForm key={scope+data.scopes[scope].version} scope={scope} setting={data.scopes[scope]} provider={data.providers.find((p:any)=>p.id===scope)} onSave={async(body:any)=>{await action('/admin/payment-settings/'+scope,body,'PUT');await reload();await shop.refresh();}}/>)}
   <div className="panel"><h3>{t("Other payment options")}</h3><p>{t("WooPayments requires a separate WooCommerce integration and cannot be enabled for this app. The local payment simulator is for development only.")}</p><p className="small muted">{t("Payment methods such as eligible cards and wallets, bank details, payout schedules and account verification are managed in the provider dashboard. Your provider’s country and account requirements still apply.")}</p></div>
  </>}</section>;

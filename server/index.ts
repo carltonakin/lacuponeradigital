@@ -22,7 +22,7 @@ import {operations} from './services/operations.js';
 import { market,listProducts } from './services/marketplace.js';
 import { cartItems,quote,createCheckout,requireOrderAccess,orderDetails,applyCaptures,releaseOrder } from './services/checkout.js';
 import {rentalCapacity, rentalSelection, rentalWindow} from './services/rentals.js';
-import { provider,providerInfo } from './payments/providers.js';
+import { demoCheckoutAvailable,provider,providerInfo } from './payments/providers.js';
 import { requestReturn,prepareRefund,processRefund } from './services/returns.js';
 import {normalizeHomepageBannerSettings} from './homepage-banner.js';
 export const app=express();app.disable('x-powered-by');
@@ -40,7 +40,7 @@ app.get('/api/bootstrap',async(req,res)=>{const csrf=req.cookies.sw_csrf||token(
    SELECT w.productId FROM Wishlists w JOIN Products p ON p.id=w.productId JOIN Vendors v ON v.id=p.vendorId
    WHERE w.userId=@user AND p.status='published' AND v.status='approved' ORDER BY p.createdAt DESC,p.id
  `,{user:req.user.id}) : [];
- res.json({csrf,user:req.user||null,demo:config.demo,currency:paymentPolicy().currency,tenant,categories:(await websiteCategories()).filter(category=>category.visible),vendors:(await query("SELECT v.id,v.name,v.slug,v.description,v.category,v.data,t.published FROM Vendors v LEFT JOIN StoreThemes t ON t.vendorId=v.id WHERE v.status='approved' ORDER BY v.name")).map(v=>({...v,data:parse(v.data),theme:parse(v.published)})),providers:providerInfo(),cart:await cartItems(cart),savedProductIds:favorites.map(favorite=>favorite.productId),banners:await query("SELECT id,title,image,mobileImage,alt,href,displayOrder,durationSeconds,zoomEffect,CAST(zoomScale AS float) AS zoomScale FROM Banners WHERE active=1 AND (startsAt IS NULL OR startsAt<=SYSUTCDATETIME()) AND (endsAt IS NULL OR endsAt>SYSUTCDATETIME()) ORDER BY displayOrder,id"),bannerSettings,memberships:req.user?await query('SELECT v.id,v.name,v.slug,m.role FROM VendorMembers m JOIN Vendors v ON v.id=m.vendorId WHERE m.userId=@user',{user:req.user.id}):[]});});
+ res.json({csrf,user:req.user||null,demo:config.demo,demoCheckout:demoCheckoutAvailable(),currency:paymentPolicy().currency,tenant,categories:(await websiteCategories()).filter(category=>category.visible),vendors:(await query("SELECT v.id,v.name,v.slug,v.description,v.category,v.data,t.published FROM Vendors v LEFT JOIN StoreThemes t ON t.vendorId=v.id WHERE v.status='approved' ORDER BY v.name")).map(v=>({...v,data:parse(v.data),theme:parse(v.published)})),providers:providerInfo(),cart:await cartItems(cart),savedProductIds:favorites.map(favorite=>favorite.productId),banners:await query("SELECT id,title,image,mobileImage,alt,href,displayOrder,durationSeconds,zoomEffect,CAST(zoomScale AS float) AS zoomScale FROM Banners WHERE active=1 AND (startsAt IS NULL OR startsAt<=SYSUTCDATETIME()) AND (endsAt IS NULL OR endsAt>SYSUTCDATETIME()) ORDER BY displayOrder,id"),bannerSettings,memberships:req.user?await query('SELECT v.id,v.name,v.slug,m.role FROM VendorMembers m JOIN Vendors v ON v.id=m.vendorId WHERE m.userId=@user',{user:req.user.id}):[]});});
 const authLimit=rateLimit({windowMs:15*60000,limit:30,standardHeaders:true,legacyHeaders:false});
 app.post('/api/auth/register',authLimit,async(req,res)=>{const p=z.object({name:z.string().min(2).max(120),email:z.email().max(254),password:z.string().min(12).max(128)}).parse(req.body);res.json(await register(p,res));});
 app.post('/api/auth/login',authLimit,async(req,res)=>{const p=z.object({email:z.email(),password:z.string().max(128)}).parse(req.body);const u=(await query('SELECT * FROM Users WHERE email=@email',{email:p.email.toLowerCase()}))[0];assert(u&&await bcrypt.compare(p.password,u.passwordHash),'Email or password is incorrect.',401);await signIn(res,u.id);res.json({ok:true});});
@@ -64,9 +64,9 @@ app.post('/api/cart/items', async (req, res) => {
           p.itemType,p.data,v.id AS vendorId
         FROM ProductVariants pv JOIN Products p ON p.id=pv.productId JOIN Vendors v ON v.id=p.vendorId
         WHERE pv.id=@variant AND pv.active=1 AND (p.itemType<>'digital' OR pv.digitalAssetId IS NOT NULL)
-          AND p.status='published' AND v.status='approved' AND v.paymentEligible=1
+          AND p.status='published' AND v.status='approved' AND (v.paymentEligible=1 OR @demo=1)
           AND COALESCE(JSON_VALUE(p.data,'$.catalogPreview'),'false')<>'true'
-      `, params, tx);
+      `, {...params,demo:demoCheckoutAvailable()}, tx);
       assert(variant, 'This item is unavailable.', 404);
       assert(!req.tenant || req.tenant===variant.vendorId, 'This item belongs to another store.', 403);
       const [existing] = await query('SELECT quantity,rentalSelection FROM CartItems WITH(UPDLOCK,HOLDLOCK) WHERE cartId=@cart AND variantId=@variant', params, tx);
@@ -89,7 +89,14 @@ app.post('/api/cart/items', async (req, res) => {
 const address=z.object({name:z.string().trim().min(2).max(120),email:z.email().max(254),line1:z.string().trim().min(4).max(200).optional(),line2:z.string().max(200).optional(),city:z.string().trim().min(2).max(100).optional(),region:z.string().trim().min(1).max(100).optional(),postal:z.string().trim().min(2).max(20).optional(),country:z.string().regex(/^[A-Z]{2}$/).optional()});
 const quoteInput=z.object({address:address.optional(),shipping:z.record(z.string(),z.enum(['standard','express','pickup'])).optional(),coupon:z.string().max(40).optional(),variantId:z.uuid().optional()});
 app.post('/api/checkout/quote',async(req,res)=>res.json(await quote(await getCart(req,res),quoteInput.parse(req.body))));
-app.post('/api/checkout',async(req,res)=>{assert(!req.tenant,'Continue to secure Lacuponera Digital checkout using cart handoff.');const p=quoteInput.extend({address,provider:z.enum(['stripe','paypal','mock']),accessToken:z.string().min(40).max(100),referral:z.string().max(50).optional()}).parse(req.body);const key=z.string().min(20).max(100).parse(req.get('idempotency-key'));res.json(await createCheckout(await getCart(req,res),req.user?.id||null,p,key));});
+app.post('/api/checkout/demo',async(req,res)=>{
+  assert(!req.tenant,'Continue to secure Lacuponera Digital checkout using cart handoff.');
+  assert(demoCheckoutAvailable(),'Demo checkout is not available.',403);
+  const input=z.object({variantId:z.uuid().optional()}).strict().parse(req.body);
+  const demo=await quote(await getCart(req,res),input,undefined,true);
+  res.set('Cache-Control','no-store').json({demo:true,total:demo.total,currency:demo.currency});
+});
+app.post('/api/checkout',async(req,res)=>{assert(!req.tenant,'Continue to secure Lacuponera Digital checkout using cart handoff.');assert(!demoCheckoutAvailable(),'Use demo checkout until live payments are available.',403);const p=quoteInput.extend({address,provider:z.enum(['stripe','paypal','mock']),accessToken:z.string().min(40).max(100),referral:z.string().max(50).optional()}).parse(req.body);const key=z.string().min(20).max(100).parse(req.get('idempotency-key'));res.json(await createCheckout(await getCart(req,res),req.user?.id||null,p,key));});
 app.get('/api/orders/:id',async(req,res)=>res.json(await orderDetails(await requireOrderAccess(String(req.params.id),req.get('x-order-access'),req.user?.id))));
 app.post('/api/orders/:id/reconcile',async(req,res)=>{const o=await requireOrderAccess(String(req.params.id),req.get('x-order-access'),req.user?.id);const attempt=(await query('SELECT * FROM PaymentAttempts WHERE orderId=@id',{id:o.id}))[0];assert(attempt?.providerId,'Payment has not been initialized.');const adapter=provider(o.provider);const captures=o.provider==='paypal'&&req.body.capture?await adapter.capture(attempt.providerId):await adapter.reconcile(attempt.providerId);await applyCaptures(o.id,o.provider,captures);res.json(await orderDetails(await requireOrderAccess(o.id,req.get('x-order-access'),req.user?.id)));});
 app.post('/api/orders/:id/simulate',async(req,res)=>{assert(config.mock,'Payment simulation is disabled.',404);const o=await requireOrderAccess(String(req.params.id),req.get('x-order-access'),req.user?.id);assert(o.provider==='mock','This is not a mock order.');const p=z.object({outcome:z.enum(['success','failure','partial'])}).parse(req.body);if(p.outcome==='failure'){await releaseOrder(o.id,'failed');return res.json({state:'failed'});}const groups=await query('SELECT id,snapshot,paymentState FROM VendorOrders WHERE orderId=@id ORDER BY id',{id:o.id});const selected=p.outcome==='partial'?groups.slice(0,1):groups;const state=await applyCaptures(o.id,'mock',selected.filter(g=>g.paymentState!=='paid').map(g=>({vendorOrderId:g.id,externalId:`mock_capture_${g.id}`,amount:parse(g.snapshot).total,currency:o.currency,state:'paid'})));res.json({state});});

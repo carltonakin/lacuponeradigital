@@ -5,7 +5,7 @@ export type PaymentContext = {values: Record<string,string>; controls: Record<st
 const context = new AsyncLocalStorage<PaymentContext>();
 export function withPaymentSettings<T>(settings: PaymentContext, action: () => T): T {return context.run(settings, action);}
 export function paymentValue(key: string): string | undefined {return context.getStore()?.values[key] ?? process.env[key];}
-export function paymentControl(provider: string) {return context.getStore()?.controls[provider] || {enabled:true,currencies:[] as string[]};}
+export function paymentControl(provider: string) {return context.getStore()?.controls[provider] || {enabled:provider!=='demo',currencies:[] as string[]};}
 export function paymentConfigurationError(provider: string) {return context.getStore()?.errors.includes(provider) || false;}
 export function paymentPolicy() {
   const values = context.getStore()?.values;

@@ -15,7 +15,20 @@ operations.post('/vendor/commission-preview',async(req,res)=>{const vendor=await
 operations.post('/vendor/members',async(req,res)=>{const vendor=await vendorScope(req);assert(vendor.memberRole==='owner','Only the owner can manage store staff.',403);const p=z.object({email:z.email(),role:z.enum(['manager','catalog','fulfillment','finance'])}).parse(req.body);const user=(await query('SELECT id,verified FROM Users WHERE email=@email',{email:p.email.toLowerCase()}))[0];assert(user?.verified,'Staff must first register and verify their email.');assert(user.id!==vendor.ownerId,'The owner role cannot be replaced.');await query('IF EXISTS(SELECT 1 FROM VendorMembers WHERE vendorId=@vendor AND userId=@user) UPDATE VendorMembers SET role=@role WHERE vendorId=@vendor AND userId=@user ELSE INSERT INTO VendorMembers(vendorId,userId,role) VALUES(@vendor,@user,@role)',{vendor:vendor.id,user:user.id,role:p.role});await audit(req.user!.id,'vendor.member.update',user.id,{role:p.role},vendor.id);res.json({ok:true});});
 operations.delete('/vendor/members/:id',async(req,res)=>{const vendor=await vendorScope(req);assert(vendor.memberRole==='owner','Only the owner can manage staff.',403);assert(String(req.params.id)!==vendor.ownerId,'The store owner cannot be removed.');await query("DELETE FROM VendorMembers WHERE vendorId=@vendor AND userId=TRY_CONVERT(uniqueidentifier,@user) AND role<>'owner'",{vendor:vendor.id,user:req.params.id});await audit(req.user!.id,'vendor.member.remove',String(req.params.id),{},vendor.id);res.json({ok:true});});
 operations.post('/admin/staff',async(req,res)=>{const actor=admin(req);const p=z.object({email:z.email(),role:z.enum(['host_support','host_finance','customer'])}).parse(req.body);const user=(await query('SELECT id,role FROM Users WHERE email=@email',{email:p.email.toLowerCase()}))[0];assert(user,'User must register first.',404);assert(user.id!==actor.id&&user.role!=='host_admin','Host administrators cannot be changed by this endpoint.');await query('UPDATE Users SET role=@role WHERE id=@id',{id:user.id,role:p.role});await audit(actor.id,'host.staff.update',user.id,{role:p.role});res.json({ok:true});});
-operations.post('/admin/providers/:provider',async(req,res)=>{const actor=admin(req);const provider=z.enum(['stripe','paypal','mock']).parse(req.params.provider);const p=z.object({enabled:z.boolean(),currencies:z.array(z.string().regex(/^[A-Z]{3}$/)).max(100)}).parse(req.body);await query('IF EXISTS(SELECT 1 FROM ProviderSettings WHERE provider=@provider) UPDATE ProviderSettings SET enabled=@enabled,currencies=@currencies,updatedAt=SYSUTCDATETIME() WHERE provider=@provider ELSE INSERT INTO ProviderSettings(provider,enabled,currencies) VALUES(@provider,@enabled,@currencies)',{provider,...p});await audit(actor.id,'provider.checkout_settings',provider,p);res.json({ok:true});});
+operations.post('/admin/providers/:provider',async(req,res)=>{
+  const actor=admin(req);
+  const provider=z.enum(['stripe','paypal','mock','demo']).parse(req.params.provider);
+  const p=z.object({enabled:z.boolean(),currencies:z.array(z.string().regex(/^[A-Z]{3}$/)).max(100)}).parse(req.body);
+  await transaction(async tx=>{
+    await query(`
+      IF EXISTS(SELECT 1 FROM ProviderSettings WITH(UPDLOCK,HOLDLOCK) WHERE provider=@provider)
+        UPDATE ProviderSettings SET enabled=@enabled,currencies=@currencies,updatedAt=SYSUTCDATETIME() WHERE provider=@provider
+      ELSE INSERT INTO ProviderSettings(provider,enabled,currencies) VALUES(@provider,@enabled,@currencies)
+    `,{provider,...p},tx);
+  });
+  await audit(actor.id,'provider.checkout_settings',provider,p);
+  res.json({ok:true});
+});
 operations.post('/admin/categories',async(req,res)=>{const actor=admin(req);const p=z.object({slug:z.string().regex(/^[a-z0-9-]{2,60}$/),name:z.string().min(2).max(80),image:z.string().regex(/^https:\/\/images\.unsplash\.com\//).max(1000)}).parse(req.body);await stageCategory(actor.id,p);res.json({ok:true});});
 operations.post('/analytics/event',async(req,res)=>{
   const event=z.object({

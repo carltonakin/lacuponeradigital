@@ -291,6 +291,40 @@ try{
    assert.equal(paid.data.state,'paid');
    assert.deepEqual((await c.call('/cart')).data.items.map((line:any)=>line.variantId),[otherVariant]);
  });
+ await test('Public demo payments leave inventory, orders and seller notifications untouched',async()=>{
+   const c=new Client();await c.boot();
+   const variantId=first.variants[0].id;
+   const control='/admin/providers/demo';
+   const cartItem={variantId,quantity:1};
+   const state=async()=>(await query(`
+     SELECT pv.stock,pv.reserved,(SELECT COUNT(*) FROM Orders) AS orders,
+       (SELECT COUNT(*) FROM LedgerEntries) AS ledger,(SELECT COUNT(*) FROM OutboxMessages) AS messages
+     FROM ProductVariants pv WHERE pv.id=@variant
+   `,{variant:variantId}))[0];
+   await query('UPDATE Vendors SET paymentEligible=0 WHERE id=@id',{id:first.vendorId});
+   try {
+     assert.equal((await c.call('/checkout/demo',{variantId})).status,403);
+     assert.equal((await c.call('/cart/items',cartItem)).status,404);
+     assert.equal((await vendor.call(control,{enabled:true,currencies:[]})).status,403);
+     assert.equal((await admin.call(control,{enabled:true,currencies:[]})).status,200);
+     assert.equal((await c.boot()).demoCheckout,true);
+     assert.equal((await c.call('/cart/items',cartItem)).status,200);
+     assert.equal((await c.call('/checkout/quote',{variantId})).status,400);
+     assert.equal((await c.call('/checkout',{provider:'mock',variantId,address})).status,403);
+     assert.equal((await c.call('/checkout/demo',{variantId,address})).status,400);
+     const before=await state();
+     const demo=await c.call('/checkout/demo',{variantId});
+     assert.equal(demo.status,200,JSON.stringify(demo.data));
+     assert.equal(demo.data.demo,true);
+     assert.equal(demo.data.orderId,undefined);
+     assert.deepEqual(await state(),before);
+     assert.deepEqual((await c.call('/cart')).data.items.map((line:any)=>line.variantId),[variantId]);
+   } finally {
+     await admin.call(control,{enabled:false,currencies:[]});
+     await query('UPDATE Vendors SET paymentEligible=1 WHERE id=@id',{id:first.vendorId});
+   }
+   assert.equal((await c.boot()).demoCheckout,false);
+ });
  await test('Mixed galleries enforce ownership, preserve media after a failed upload, and promote the next cover', ()=>testMixedGallery(base,vendor,otherVendor,guest,first));
  await test('Repeating the gallery migration preserves website revisions and existing image order', ()=>testRepeatGalleryMigration(guest,first));
  await test('Suspended sellers cannot accept new sales',async()=>{const c=new Client();await c.boot();const r=await admin.call(`/admin/vendors/${first.vendorId}/review`,{status:'suspended',feedback:'Test suspension',trusted:true});assert.equal(r.status,200);assert.equal((await c.call('/cart/items',{variantId:first.variants[0].id,quantity:1})).status,404);});
