@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {defaultWebsite, normalizeWebsiteCategories, type Website} from '../shared/website-model';
 import {chooseLanguage, listingCopy, translate} from '../web/i18n';
 
 describe('storefront language', () => {
@@ -22,5 +23,16 @@ describe('storefront language', () => {
     expect(listingCopy(listing, 'es')).toMatchObject({name: 'Bolso de lona', description: 'Lona', label: 'Arena'});
     expect(listingCopy({...listing, data: undefined, productData: JSON.stringify(listing.data)}, 'es').label).toBe('Arena');
     expect(listingCopy({name: 'Original vendor title'}, 'es').name).toBe('Original vendor title');
+  });
+
+  it('reads older category translations alongside plain-text labels', () => {
+    const category = {slug: 'beauty', name: 'Beauty', image: null, visible: true, parent: null,
+      label: {en: 'Beauty', es: {name: 'Belleza'}}};
+    const website = {...defaultWebsite, categories: [category]} as unknown as Website;
+    expect(normalizeWebsiteCategories(website).categories).toEqual([
+      {...category, label: {en: 'Beauty', es: 'Belleza'}}
+    ]);
+    expect(category.label.es).toEqual({name: 'Belleza'});
+    expect(normalizeWebsiteCategories(defaultWebsite).categories).toBeNull();
   });
 });

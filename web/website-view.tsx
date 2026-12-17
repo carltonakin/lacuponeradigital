@@ -1,5 +1,5 @@
 import {useSyncExternalStore, type CSSProperties, type ReactNode} from 'react';
-import {defaultWebsite, localized, safeHref, themeKeys, type Locale, type MenuItem, type MenuSlot, type SiteCategory, type Theme, type Website} from '../shared/website-model';
+import {defaultWebsite, localized, normalizeWebsiteCategories, safeHref, themeKeys, type Locale, type MenuItem, type MenuSlot, type SiteCategory, type Theme, type Website} from '../shared/website-model';
 import {language, setLocale, t} from './i18n';
 
 let current = defaultWebsite;
@@ -40,7 +40,7 @@ function announce() {
 }
 
 export function applyWebsite(website: Website, nextLimits=limits, isPreview=preview) {
-  current=website;
+  current=normalizeWebsiteCategories(website);
   limits=nextLimits;
   preview=isPreview;
   const root=document.documentElement;

@@ -1,5 +1,5 @@
 import {useEffect, useState, type ReactNode} from 'react';
-import {acyclic, defaultWebsite, locales, menuSlots, safeHref, themeKeys,
+import {acyclic, defaultWebsite, locales, menuSlots, normalizeWebsiteCategories, safeHref, themeKeys,
   type Locale, type Localized, type MenuItem, type MenuSlot, type SiteCategory, type Theme, type Website} from '../shared/website-model';
 import {api} from './api';
 import {t,translate} from './i18n';
@@ -313,7 +313,7 @@ export function WebsiteAdmin({productPath, storePath}: {productPath?: string; st
   async function load() {
     setError('');
     const data: WorkspaceData = await api('/admin/website');
-    setData(data);setWebsite(data.website);setModified(false);
+    setData(data);setWebsite(normalizeWebsiteCategories(data.website));setModified(false);
   }
   useEffect(()=>{void load().catch(error=>setError(error.message));},[]);
   function change(next: Website) {setWebsite(next);setModified(true);setError('');setMessage('');}

@@ -31,6 +31,22 @@ export const defaultWebsite: Website = {
   theme: {}, sections: {}, elements: {}, menus: {}, categories: null
 };
 
+export function normalizeWebsiteCategories(website: Website): Website {
+  if (!website.categories) return website;
+  const categories = website.categories.map(category => {
+    const label: Localized = {};
+    for (const locale of locales) {
+      const value: unknown = category.label?.[locale];
+      if (typeof value === 'string') label[locale] = value;
+      else if (value && typeof value === 'object' && 'name' in value && typeof value.name === 'string') {
+        label[locale] = value.name;
+      }
+    }
+    return {...category,label};
+  });
+  return {...website,categories};
+}
+
 export type GalleryMedia = {
   id: string; listingId?: string; storageKey: string; mediaType: 'image'|'video';
   position: number; isCover: boolean; poster?: string|null; altText: Localized; caption: Localized;
