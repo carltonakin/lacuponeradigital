@@ -9,7 +9,7 @@ import {applyWebsite,websiteDefaultColors} from './website-view';
 
 type WorkspaceData = {website: Website; version: number; revision: number; usage: Record<string, number>};
 const pageTargets = [
-  ['Home','/'], ['Shop','/shop'], ['New arrivals','/shop?sort=new'], ['The good finds','/shop?sort=price-low'],
+  ['Home','/'], ['Shop','/shop'], ['Vendors','/stores'], ['New arrivals','/shop?sort=new'], ['The good finds','/shop?sort=price-low'],
   ['My account','/account'], ['Shopping bag','/cart'], ['Wishlist','/wishlist'],
   ['Sell','/sell'], ['Our story','/about'], ['Help & support','/support'], ['Policies','/policies'],
   ['Seller workspace','/vendor'], ['Host workspace','/admin']

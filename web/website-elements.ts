@@ -46,6 +46,7 @@ export const templateSections: TemplateSection[] = [
     {id:"Header-nav-nav","label":"Shopping categories","fields":[{id:"aria-label","source":"Shopping categories"}]},
     {id:"Header-Link-all-categories","label":"All categories","fields":[{id:"text","source":"All categories"}],"href":"/shop"},
     {id:"Header-Link-4","label":"New arrivals","fields":[{id:"text","source":"New arrivals"}],"href":"/shop?sort=new"},
+    {id:"Header-Link-vendors","label":"Vendors","fields":[{id:"text","source":"Vendors"}],"href":"/stores"},
     {id:"Header-Link-nav-highlight","label":"The good finds","fields":[{id:"text","source":"The good finds"}],"href":"/shop?sort=price-low"}
   ]},
   {...{"page":"Shared","path":"/","id":"Footer-footer","label":"footer"}, elements: [
@@ -123,7 +124,11 @@ export const templateSections: TemplateSection[] = [
     {id:"Home-span-eyebrow-3","label":"REAL PEOPLE. REALLY GOOD THINGS.","fields":[{id:"text","source":"REAL PEOPLE. REALLY GOOD THINGS."}]},
     {id:"Home-h2-3","label":"Meet the stores","fields":[{id:"text","source":"Meet the stores"},{id:"text-1","source":"behind your favorites."}]},
     {id:"Home-p-2","label":"Small businesses with big ideas. Discover the makers,","fields":[{id:"text","source":"Small businesses with big ideas. Discover the makers,"},{id:"text-1","source":"curators, and independent minds behind the finds."}]},
-    {id:"Home-Link-text-link","label":"Find your kind of store","fields":[{id:"text","source":"Find your kind of store"}],"href":"/shop"},
+    {id:"Home-Link-text-link","label":"Find your kind of store","fields":[{id:"text","source":"Find your kind of store"}],"href":"/stores"}
+  ]},
+  {page:"Vendors",path:"/stores",id:"Vendors-page",label:"Vendor directory",elements: [
+    {id:"Vendors-h1",label:"Vendors",fields:[{id:"text",source:"Vendors"}]},
+    {id:"Vendors-empty",label:"No stores are available yet",fields:[{id:"title",source:"No stores are available yet"}]},
     {id:"Home-img-5","label":"{0} collection","fields":[{id:"alt","source":"{0} collection"}],"image":""}
   ]},
   {...{"page":"Home","path":"/","id":"Home-section-5","label":"section"}, elements: [
@@ -253,7 +258,7 @@ export const templateSections: TemplateSection[] = [
 
   ]},
   {...{"page":"Storefront","path":"/store/","id":"StorePage-page-2","label":"page"}, elements: [
-    {id:"StorePage-SectionHead","label":"THE COLLECTION","fields":[{id:"tag","source":"THE COLLECTION"},{id:"title","source":"Good things from {0}."},{id:"link","source":"Explore all stores"}],"href":"/shop"},
+    {id:"StorePage-SectionHead","label":"THE COLLECTION","fields":[{id:"tag","source":"THE COLLECTION"},{id:"title","source":"Good things from {0}."},{id:"link","source":"Explore all stores"}],"href":"/stores"},
     {id:"StorePage-p-powered","label":"Powered by","fields":[{id:"text","source":"Powered by"}]},
     {id:"StorePage-Link","label":"Lacuponera Digital ✦","fields":[{id:"text","source":"Lacuponera Digital ✦"}],"href":"/"}
   ]},
