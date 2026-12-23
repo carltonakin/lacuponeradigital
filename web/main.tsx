@@ -7,6 +7,7 @@ import './storefront-palette.css';
 import './styles.css';
 import './brand.css';
 import './website.css';
+import {Inventory} from './Inventory';
 
 function Marketplace() {
   useWebsiteRevision();
@@ -52,4 +53,6 @@ async function launch() {
     window.addEventListener('focus',refreshPublished);
   }
 }
-void launch();
+if (location.pathname==='/inventory') {
+  createRoot(document.getElementById('root')!).render(<Inventory/>);
+} else void launch();

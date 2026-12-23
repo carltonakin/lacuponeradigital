@@ -1,0 +1,30 @@
+# Alianza vendor inventory
+
+The standalone `/inventory` page uses a dedicated Alianza vendor identity boundary. It does not use the marketplace dashboard, the standard password session, or host/admin authorization.
+
+## Route map
+
+- `POST /api/alianza-enroll` — validates the email, applies shared email/IP limits, optionally verifies Turnstile, checks Alianza read-only, and queues a one-use link.
+- `GET /api/auth/verify?token=...` — rechecks active membership, consumes the token atomically, creates the dedicated vendor session, and redirects to `/inventory`.
+- `GET /api/inventory/session` — returns the server-validated vendor session state and CSRF token.
+- `GET /api/inventory` — lists only the authenticated vendor's items.
+- `POST /api/inventory` — creates an item with ownership assigned from the vendor session.
+- `PUT|PATCH /api/inventory/:id` — updates an item only when both its ID and authenticated vendor ownership match.
+- `POST /api/alianza-auth/logout` — revokes and clears only the Alianza vendor session.
+
+`POST /api/auth/logout` already belongs to the standard password session. The dedicated `/api/alianza-auth/logout` path avoids changing that handler or clearing unrelated sessions.
+
+## Configuration and deployment
+
+1. Apply local migration `012_alianza_vendor_inventory.sql` with `npm run db:migrate`. Do not run migrations against the Alianza project.
+2. Set `ALIANZA_SUPABASE_URL` and `ALIANZA_SUPABASE_SERVICE_ROLE_KEY` only in the Lacuponera Digital server environment.
+3. Verify the Alianza membership table and active-membership rule using authorized read-only access. Configure `ALIANZA_MEMBERS_TABLE`, `ALIANZA_EMAIL_COLUMN`, `ALIANZA_ACTIVE_COLUMN`, and `ALIANZA_ACTIVE_VALUE` when they differ from `members.email` and `status=active`.
+4. Configure SMTP and run the existing worker so queued Magic Link messages are delivered. Production fails delivery closed when SMTP is absent.
+5. Set `PUBLIC_ORIGIN=https://lacuponeradigital.com` in production. The email link is derived from this server setting.
+6. Optionally set both Turnstile keys. If a Turnstile secret is set without a site key, the UI intentionally blocks enrollment.
+
+The Alianza helper constructs only `GET /rest/v1/...` requests, rejects wildcard email characters, uses a five-second timeout, follows no redirects, compares the returned email exactly after normalization, and never exposes the service key to the browser. A service-role key is privileged even though this application restricts its use to GET requests.
+
+## Operations
+
+The existing worker removes expired/revoked Alianza tokens, sessions, and old rate-limit rows. Magic Link tokens and session IDs are stored only as SHA-256 hashes in their authentication tables. Inventory responses are marked `no-store`; all cookie-authenticated mutations retain the existing same-origin and CSRF checks.

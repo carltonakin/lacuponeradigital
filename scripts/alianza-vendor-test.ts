@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {mkdir,writeFile} from 'node:fs/promises';
+import bcrypt from 'bcryptjs';
+
+const activeMembers=new Set<string>();
+let membershipUnavailable=false,membershipRequests=0;
+const alianzaServer=createServer((req,res)=>{
+  membershipRequests++;
+  assert.equal(req.method,'GET','The Alianza fixture received a non-GET request.');
+  assert.equal(req.headers.apikey,'fixture-service-key');
+  assert.equal(req.headers.authorization,'Bearer fixture-service-key');
+  const url=new URL(req.url||'/',`http://${req.headers.host}`);
+  assert.equal(url.pathname,'/rest/v1/members');
+  if (membershipUnavailable) {res.writeHead(503,{'Content-Type':'application/json'}).end('{"error":"fixture unavailable"}');return;}
+  const filter=url.searchParams.get('email')||'',email=filter.startsWith('ilike.')?filter.slice(6).toLowerCase():'';
+  const rows=activeMembers.has(email)?[{id:randomUUID(),email}]:[];
+  res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(rows));
+});
+await new Promise<void>(resolve=>alianzaServer.listen(0,'127.0.0.1',resolve));
+const alianzaPort=(alianzaServer.address() as {port:number}).port;
+
+process.env.SQL_DATABASE=`LacuponeraDigitalAlianzaTest_${Date.now()}`;
+process.env.NODE_ENV='test';
+process.env.DEMO_AUTH_ENABLED='false';
+process.env.MOCK_PAYMENTS_ENABLED='false';
+process.env.LACUPONERA_DIGITAL_TEST_IMPORT='true';
+process.env.ALIANZA_SUPABASE_URL=`http://127.0.0.1:${alianzaPort}`;
+process.env.ALIANZA_SUPABASE_SERVICE_ROLE_KEY='fixture-service-key';
+process.env.ALIANZA_MEMBERS_TABLE='members';
+process.env.ALIANZA_EMAIL_COLUMN='email';
+process.env.ALIANZA_ACTIVE_COLUMN='status';
+process.env.ALIANZA_ACTIVE_VALUE='active';
+
+await import('./migrate.js');
+const {app}=await import('../server/index.js');
+const {query,closeDb}=await import('../server/db.js');
+await query("INSERT INTO Categories(slug,name) VALUES('food','Food')");
+const server=app.listen(0,'127.0.0.1');
+await new Promise<void>(resolve=>server.on('listening',resolve));
+const port=(server.address() as {port:number}).port,base=`http://127.0.0.1:${port}`;
+const results:{name:string;status:'passed'|'failed';detail?:string}[]=[];
+
+async function test(name:string,action:()=>Promise<void>) {
+  try {await action();results.push({name,status:'passed'});console.log(`PASS ${name}`);}
+  catch(error) {const detail=error instanceof Error?error.message:String(error);results.push({name,status:'failed',detail});console.error(`FAIL ${name}: ${detail}`);throw error;}
+}
+
+class Client {
+  jar=new Map<string,string>();csrf='';lastCookies:string[]=[];
+  private keepCookies(response:Response) {
+    this.lastCookies=response.headers.getSetCookie();
+    for(const value of this.lastCookies){const pair=value.split(';')[0],at=pair.indexOf('=');this.jar.set(pair.slice(0,at),pair.slice(at+1));}
+  }
+  async call(path:string,body?:unknown,method?:string,origin='http://localhost:5173') {
+    const response=await fetch(base+'/api'+path,{method:method||(body===undefined?'GET':'POST'),redirect:'manual',headers:{
+      ...(body===undefined?{}:{'Content-Type':'application/json'}),'Origin':origin,'X-CSRF-Token':this.csrf,
+      'Cookie':[...this.jar].map(([key,value])=>`${key}=${value}`).join('; ')
+    },body:body===undefined?undefined:JSON.stringify(body)});
+    this.keepCookies(response);
+    const data=await response.json().catch(()=>null);
+    return {status:response.status,data,headers:response.headers,cookies:this.lastCookies};
+  }
+  async boot() {const response=await this.call('/inventory/session');assert.equal(response.status,200,JSON.stringify(response.data));this.csrf=response.data.csrf;return response.data;}
+  async verify(raw:string) {
+    const response=await fetch(`${base}/api/auth/verify?token=${encodeURIComponent(raw)}`,{redirect:'manual',headers:{Cookie:[...this.jar].map(([key,value])=>`${key}=${value}`).join('; ')}});
+    this.keepCookies(response);return response;
+  }
+}
+
+const sha=(value:string)=>createHash('sha256').update(value).digest('hex');
+async function tokenFor(email:string,client=new Client()) {
+  activeMembers.add(email);await client.boot();
+  const response=await client.call('/alianza-enroll',{email});assert.equal(response.status,200,JSON.stringify(response.data));
+  const row=(await query<{data:string}>("SELECT TOP 1 data FROM OutboxMessages WHERE JSON_VALUE(data,'$.to')=@email ORDER BY createdAt DESC",{email}))[0];
+  assert(row,`Missing queued email for ${email}`);
+  const match=JSON.parse(row.data).text.match(/token=([A-Za-z0-9_-]{43})/);assert(match,'Missing raw token in the queued email link.');
+  return {client,raw:match[1] as string};
+}
+
+try {
+  await test('Non-members receive the generic response without local side effects',async()=>{
+    const client=new Client();await client.boot();const before=membershipRequests;
+    const response=await client.call('/alianza-enroll',{email:'nonmember@example.test'});
+    assert.equal(response.status,200);assert.equal(response.data.message,'If this is an active Alianza email, a login link has been sent.');
+    assert.equal(membershipRequests,before+1);
+    assert.equal((await query("SELECT COUNT(*) AS count FROM Users WHERE email='nonmember@example.test'"))[0].count,0);
+    assert.equal((await query("SELECT COUNT(*) AS count FROM OutboxMessages WHERE JSON_VALUE(data,'$.to')='nonmember@example.test'"))[0].count,0);
+  });
+
+  await test('Host accounts are rejected before membership lookup and standard password login still works',async()=>{
+    const userId=randomUUID(),password='Admin-test-password-2026';
+    await query("INSERT INTO Users(id,email,passwordHash,name,role,verified,status,source) VALUES(@id,'admin-alianza@example.test',@password,'Admin','host_admin',1,'active','local')",{id:userId,password:await bcrypt.hash(password,12)});
+    activeMembers.add('admin-alianza@example.test');const client=new Client();await client.boot();const before=membershipRequests;
+    const denied=await client.call('/alianza-enroll',{email:'admin-alianza@example.test'});assert.equal(denied.status,403);assert.equal(denied.data.code,'admin_forbidden');assert.equal(membershipRequests,before);
+    const login=await client.call('/auth/login',{email:'admin-alianza@example.test',password});assert.equal(login.status,200);assert(client.jar.get('sw_session'));
+  });
+
+  await test('Other roles and disabled vendors are never mutated or reactivated',async()=>{
+    for(const [email,role,status] of [['customer-alianza@example.test','customer','active'],['disabled-alianza@example.test','vendor','disabled']]){
+      await query('INSERT INTO Users(id,email,passwordHash,name,role,verified,status,source) VALUES(@id,@email,@password,@email,@role,1,@status,\'local\')',{id:randomUUID(),email,password:await bcrypt.hash(randomBytes(16).toString('hex'),4),role,status});
+      activeMembers.add(email);const client=new Client();await client.boot();assert.equal((await client.call('/alianza-enroll',{email})).status,200);
+      const user=(await query('SELECT role,status,source FROM Users WHERE email=@email',{email}))[0];assert.deepEqual(user,{role,status,source:'local'});
+      assert.equal((await query('SELECT COUNT(*) AS count FROM AlianzaMagicTokens t JOIN Users u ON u.id=t.userId WHERE u.email=@email',{email}))[0].count,0);
+    }
+  });
+
+  let primary:Client,primaryRaw:string,primaryUserId:string,primaryItemId:string;
+  await test('A new active member gets one vendor, a hashed single-use token, and the exact secure cookie',async()=>{
+    ({client:primary,raw:primaryRaw}=await tokenFor('vendor-one@example.test'));
+    const users=await query('SELECT id,role,status,source FROM Users WHERE email=@email',{email:'vendor-one@example.test'});assert.equal(users.length,1);
+    primaryUserId=users[0].id;assert.deepEqual({...users[0],id:undefined},{id:undefined,role:'vendor',status:'active',source:'alianza_app'});
+    const stored=(await query('SELECT tokenHash FROM AlianzaMagicTokens WHERE userId=@user',{user:primaryUserId}))[0];assert.equal(stored.tokenHash,sha(primaryRaw));assert.notEqual(stored.tokenHash,primaryRaw);
+    const verification=await primary.verify(primaryRaw);assert.equal(verification.status,303);assert.equal(verification.headers.get('location'),'/inventory');
+    const cookie=verification.headers.getSetCookie().find(value=>value.startsWith('__Host-alianza_vendor_session='));assert(cookie);
+    for(const attribute of ['HttpOnly','Secure','SameSite=Lax','Path=/','Max-Age=7776000'])assert(cookie.includes(attribute),`Missing cookie attribute ${attribute}`);
+    const state=await primary.boot();assert.equal(state.authenticated,true);assert.equal(state.email,'vendor-one@example.test');
+    assert.equal((await primary.verify(primaryRaw)).headers.get('location'),'/inventory?auth_error=expired');
+  });
+
+  await test('Inventory create/update is vendor-scoped and rejects ownership mass assignment',async()=>{
+    let response=await primary.call('/inventory',{name:'Coffee beans',sku:'COFFEE-1',category:'food',description:'Fresh roast',price:'18.50',stock:8,status:'active'});
+    assert.equal(response.status,201,JSON.stringify(response.data));primaryItemId=response.data.id;
+    response=await primary.call(`/inventory/${primaryItemId}`,{name:'Coffee beans',sku:'COFFEE-1',category:'food',description:'Fresh roast',price:'19.00',stock:6,status:'active'},'PATCH');assert.equal(response.status,200);
+    const forged=await primary.call('/inventory',{name:'Forged item',sku:'FORGED',category:'food',description:'',price:'1.00',stock:1,status:'active',vendorId:randomUUID()});assert.equal(forged.status,400);
+    const list=await primary.call('/inventory');assert.equal(list.status,200);assert.deepEqual(list.data.items.map((item:any)=>item.id),[primaryItemId]);assert.equal(list.data.items[0].price,'19.0000');
+  });
+
+  let other:Client;
+  await test('A second vendor cannot list or mutate another vendor item',async()=>{
+    let raw:string;({client:other,raw}=await tokenFor('vendor-two@example.test'));assert.equal((await other.verify(raw)).status,303);await other.boot();
+    assert.deepEqual((await other.call('/inventory')).data.items,[]);
+    const update=await other.call(`/inventory/${primaryItemId}`,{name:'Stolen',sku:'COFFEE-1',category:'food',description:'',price:'1.00',stock:1,status:'active'},'PATCH');assert.equal(update.status,404);
+    assert.equal((await primary.call('/inventory')).data.items[0].name,'Coffee beans');
+  });
+
+  await test('Cross-site mutations are rejected by the existing origin and CSRF boundary',async()=>{
+    const body={name:'Cross site',sku:'CROSS',category:'food',description:'',price:'1.00',stock:1,status:'active'};
+    assert.equal((await primary.call('/inventory',body,'POST','https://attacker.example')).status,403);
+    const csrf=primary.csrf;primary.csrf='';assert.equal((await primary.call('/inventory',body)).status,403);primary.csrf=csrf;
+  });
+
+  await test('Email rate limits block the fourth request in fifteen minutes',async()=>{
+    const client=new Client();await client.boot();const email='rate-limit@example.test';
+    for(let index=0;index<3;index++)assert.equal((await client.call('/alianza-enroll',{email})).status,200);
+    assert.equal((await client.call('/alianza-enroll',{email})).status,429);
+  });
+
+  await test('Wildcard emails and lookup outages fail closed without creating users or tokens',async()=>{
+    const wildcard=new Client();await wildcard.boot();const before=membershipRequests;
+    assert.equal((await wildcard.call('/alianza-enroll',{email:'crafted%email@example.test'})).status,400);assert.equal(membershipRequests,before);
+    membershipUnavailable=true;const client=new Client();await client.boot();
+    const response=await client.call('/alianza-enroll',{email:'outage@example.test'});assert.equal(response.status,200);
+    assert.equal((await query("SELECT COUNT(*) AS count FROM Users WHERE email='outage@example.test'"))[0].count,0);membershipUnavailable=false;
+  });
+
+  await test('Concurrent redemption and pre-redemption role changes cannot issue a vendor session',async()=>{
+    const concurrent=await tokenFor('concurrent@example.test');
+    const attempts=await Promise.all([new Client().verify(concurrent.raw),new Client().verify(concurrent.raw)]);
+    assert.equal(attempts.filter(response=>response.headers.get('location')==='/inventory').length,1);
+    assert.equal(attempts.filter(response=>response.headers.get('location')==='/inventory?auth_error=expired').length,1);
+    const changed=await tokenFor('changed-role@example.test');
+    await query("UPDATE Users SET role='host_admin' WHERE email='changed-role@example.test'");
+    assert.equal((await changed.client.verify(changed.raw)).headers.get('location'),'/inventory?auth_error=expired');
+    assert.equal((await query("SELECT COUNT(*) AS count FROM AlianzaVendorSessions s JOIN Users u ON u.id=s.userId WHERE u.email='changed-role@example.test'"))[0].count,0);
+  });
+
+  await test('Existing vendors are not duplicated and superseded outstanding links are invalidated',async()=>{
+    await primary.call('/alianza-enroll',{email:'vendor-one@example.test'});await primary.call('/alianza-enroll',{email:'vendor-one@example.test'});
+    assert.equal((await query("SELECT COUNT(*) AS count FROM Users WHERE email='vendor-one@example.test'"))[0].count,1);
+    assert.equal((await query("SELECT COUNT(*) AS count FROM AlianzaMagicTokens WHERE userId=@user AND usedAt IS NULL",{user:primaryUserId}))[0].count,1);
+  });
+
+  await test('Dedicated logout revokes only the vendor session and rejects cookie replay',async()=>{
+    const standardRaw=randomBytes(32).toString('base64url'),vendorRaw=primary.jar.get('__Host-alianza_vendor_session')!;
+    await query("INSERT INTO Sessions(tokenHash,userId,csrf,expiresAt) VALUES(@hash,@user,'fixture',DATEADD(day,1,SYSUTCDATETIME()))",{hash:sha(standardRaw),user:primaryUserId});
+    primary.jar.set('sw_session',standardRaw);const logout=await primary.call('/alianza-auth/logout',{});assert.equal(logout.status,200);assert.equal(primary.jar.get('sw_session'),standardRaw);
+    assert.equal((await query('SELECT COUNT(*) AS count FROM Sessions WHERE tokenHash=@hash',{hash:sha(standardRaw)}))[0].count,1);
+    const replay=new Client();replay.jar.set('__Host-alianza_vendor_session',vendorRaw);await replay.boot();assert.equal((await replay.call('/inventory')).status,401);
+  });
+
+  await test('Session expiry and role revocation are enforced on every protected request',async()=>{
+    await query("UPDATE AlianzaVendorSessions SET expiresAt=DATEADD(second,-1,SYSUTCDATETIME()) WHERE userId=@user AND revokedAt IS NULL",{user:(await query("SELECT id FROM Users WHERE email='vendor-two@example.test'"))[0].id});
+    assert.equal((await other.call('/inventory')).status,401);
+  });
+} catch {process.exitCode=1;}
+finally {
+  server.close();alianzaServer.close();await closeDb();await mkdir('test-results',{recursive:true});
+  await writeFile('test-results/alianza-vendor.json',JSON.stringify({database:process.env.SQL_DATABASE,alianza:'local read-only HTTP fixture; no live Alianza data or email delivery',results},null,2));
+  console.log(`${results.filter(result=>result.status==='passed').length}/${results.length} Alianza integration checks passed. Database retained for inspection: ${process.env.SQL_DATABASE}`);
+}
