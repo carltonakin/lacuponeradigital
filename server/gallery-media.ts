@@ -67,7 +67,7 @@ export function sniffVideo(buffer: Buffer) {
   return isWebm ? 'webm' : null;
 }
 
-async function storeUpload(file: Express.Multer.File | undefined, vendorId: string|null) {
+export async function storeUpload(file: Express.Multer.File | undefined, vendorId: string|null) {
   assert(file, 'Choose a file.');
   const {buffer, mimetype} = file;
   let extension: string;
@@ -133,10 +133,11 @@ galleryFiles.use(async (req,res,next) => {
   next();
 },express.static(galleryDirectory,{index:false,cacheControl:false}),(_req,res)=>{res.sendStatus(404);});
 const upload = multer({storage:multer.memoryStorage(), limits:{fileSize:Math.max(galleryLimits.videoMB,galleryLimits.imageMB)*1024*1024,files:1}});
+export const uploadListingMedia = upload.single('file');
 galleryRouter.post('/vendor/listing-media', async (req,res,next) => {
   res.locals.galleryVendor = (await vendorScope(req,true)).id;
   next();
-}, upload.single('file'), async (req,res) => {
+}, uploadListingMedia, async (req,res) => {
   res.json(await storeUpload(req.file,res.locals.galleryVendor));
 });
 galleryRouter.post('/admin/website/media', (req,_res,next) => {

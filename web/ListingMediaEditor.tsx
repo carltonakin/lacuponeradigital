@@ -10,11 +10,11 @@ const mediaAccept = imageAccept + ',video/mp4,video/webm';
 type UploadResult = {path: string; mediaType: GalleryMedia['mediaType']};
 type UploadTask = {id: string; file: File; replace?: string; poster?: string; progress: number; error?: string};
 
-export function uploadGalleryFile(path: string, file: File, progress: (value: number) => void) {
+export function uploadGalleryFile(path: string, file: File, progress: (value: number) => void, csrfToken=csrf) {
   return new Promise<UploadResult>((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open('POST', '/api' + path);
-    request.setRequestHeader('X-CSRF-Token', csrf);
+    request.setRequestHeader('X-CSRF-Token', csrfToken);
     request.responseType = 'json';
     request.timeout = 5 * 60 * 1000;
     request.upload.onprogress = event => {
@@ -33,9 +33,10 @@ export function uploadGalleryFile(path: string, file: File, progress: (value: nu
   });
 }
 
-export function ListingMediaEditor({items, onChange, onBusy}: {
+export function ListingMediaEditor({items, onChange, onBusy, uploadPath='/vendor/listing-media', csrfToken}: {
   items: GalleryMedia[]; onChange: (items: GalleryMedia[], replaced?: {from: string; to: string}) => void;
   onBusy: (busy: boolean) => void;
+  uploadPath?:string;csrfToken?:string;
 }) {
   const [tasks, setTasks] = useState<UploadTask[]>([]);
   const [message, setMessage] = useState('');
@@ -64,7 +65,7 @@ export function ListingMediaEditor({items, onChange, onBusy}: {
     try {
       for (const task of batch) {
         try {
-          const result = await uploadGalleryFile('/vendor/listing-media', task.file, progress => patchTask(task.id, {progress}));
+          const result = await uploadGalleryFile(uploadPath, task.file, progress => patchTask(task.id, {progress}), csrfToken);
           if (task.poster) {
             update(current.current.map(item => item.id === task.poster ? {...item, poster: result.path} : item));
           } else if (task.replace) {

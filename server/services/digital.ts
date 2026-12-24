@@ -11,18 +11,23 @@ import {requireOrderAccess} from './checkout.js';
 const upload = multer({storage: multer.memoryStorage(), limits: {fileSize: 20 * 1024 * 1024, files: 1}});
 const assetDir = () => path.join(config.dataDir, 'digital-assets');
 export const digital = Router();
+export const uploadDigitalAsset = upload.single('file');
 
 digital.post('/vendor/digital-assets', async (req, _res, next) => {
   await vendorScope(req, true);
   next();
-}, upload.single('file'), async (req, res) => {
+}, uploadDigitalAsset, async (req, res) => {
   const vendor = await vendorScope(req, true);
-  assert(req.file, 'Choose a PDF or ZIP file.');
-  const original = path.basename(req.file.originalname.replaceAll('\\', '/'));
+  res.json(await storeDigitalAsset(req.file,vendor.id));
+});
+
+export async function storeDigitalAsset(file:Express.Multer.File|undefined,vendorId:string) {
+  assert(file, 'Choose a PDF or ZIP file.');
+  const original = path.basename(file.originalname.replaceAll('\\', '/'));
   const extension = path.extname(original).toLowerCase();
   const filename = path.basename(original, path.extname(original))
     .replace(/[^\p{L}\p{N} ._()-]/gu, '_').trim().slice(0, 175) + extension;
-  const signature = req.file.buffer.subarray(0, 5);
+  const signature = file.buffer.subarray(0, 5);
   const pdf = extension === '.pdf' && signature.toString('ascii') === '%PDF-';
   const zip = extension === '.zip' && ['504b0304', '504b0506'].includes(signature.subarray(0, 4).toString('hex'));
   assert((pdf || zip) && filename.length <= 180, 'Upload a valid PDF or ZIP file.');
@@ -30,17 +35,17 @@ digital.post('/vendor/digital-assets', async (req, _res, next) => {
   const assetId = id();
   const filePath = path.join(assetDir(), assetId);
   await mkdir(assetDir(), {recursive: true});
-  await writeFile(filePath, req.file.buffer, {flag: 'wx'});
+  await writeFile(filePath, file.buffer, {flag: 'wx'});
   try {
     await query('INSERT INTO DigitalAssets(id,vendorId,filename) VALUES(@id,@vendor,@filename)', {
-      id: assetId, vendor: vendor.id, filename
+      id: assetId, vendor: vendorId, filename
     });
   } catch (error) {
     await unlink(filePath).catch(() => {});
     throw error;
   }
-  res.json({id: assetId, filename});
-});
+  return {id:assetId,filename};
+}
 
 digital.get('/orders/:id/items/:item/download', async (req, res) => {
   const order = await requireOrderAccess(String(req.params.id), req.get('x-order-access'), req.user?.id);

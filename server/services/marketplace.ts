@@ -77,7 +77,7 @@ export async function listProducts(where="p.status='published' AND v.status='app
   });
 }
 
-export async function saveProduct(vendor: any, body: unknown, productId?: string) {
+export async function saveProduct(vendor: any, body: unknown, productId?: string, newId?: string) {
   const p = productSchema.parse(body);
   const status = p.status === 'published' && !vendor.trusted ? 'pending_review' : p.status;
   for (const variant of p.variants) {
@@ -85,7 +85,7 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
     if (variant.regularPrice) assert(minor(variant.regularPrice, p.currency) >= minor(variant.price, p.currency), 'Regular price must be at least the sale price.');
   }
   const savedProduct = await transaction(async tx => {
-    const pid = productId || id();
+    const pid = productId || newId || id();
     const [existing] = productId ? await query(`
       SELECT itemType,image,gallery,data,CONVERT(varchar(18),version,1) AS version
       FROM Products WITH(UPDLOCK) WHERE id=@id AND vendorId=@vendor
@@ -93,6 +93,10 @@ export async function saveProduct(vendor: any, body: unknown, productId?: string
     if (productId) {
       assert(existing, 'Product not found.', 404);
       assert(p.version === existing.version, 'This product changed in another session. Reload before saving.', 409);
+    }
+    if (newId) {
+      const [submitted] = await query('SELECT id FROM Products WITH(UPDLOCK,HOLDLOCK) WHERE id=@id',{id:newId},tx);
+      assert(!submitted,'This item was already submitted. Reload your inventory to edit the listing.',409);
     }
     const type = p.itemType ?? existing?.itemType ?? 'physical';
     if (existing && type !== existing.itemType) {

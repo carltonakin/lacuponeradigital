@@ -7,6 +7,7 @@ const maxAuthPages = 4;
 const authTimestamp = z.iso.datetime({offset:true}).nullish();
 const authUsersPage = z.object({
   users:z.array(z.object({
+    id:z.uuid().optional(),
     email:z.string().nullish(),
     role:z.string(),
     email_confirmed_at:authTimestamp,
@@ -51,9 +52,11 @@ function readSettings(env: AlianzaEnvironment) {
   return {url,key};
 }
 
-export async function isActiveAlianzaMember(
+type LookupOptions = {env?: AlianzaEnvironment; fetchImpl?: typeof fetch; timeoutMs?: number};
+
+async function findActiveAlianzaAccount(
   value: unknown,
-  options: {env?: AlianzaEnvironment; fetchImpl?: typeof fetch; timeoutMs?: number} = {}
+  options: LookupOptions
 ) {
   const email=normalizeAlianzaEmail(value);
   const {url:base,key}=readSettings(options.env || process.env);
@@ -80,18 +83,49 @@ export async function isActiveAlianzaMember(
 
     // Auth's filter matches substrings, including in display names. Only an exact email can qualify.
     const now=Date.now();
-    if (result.data.users.some(user=>
+    const account=result.data.users.find(user=>
       user.email?.trim().toLowerCase()===email && user.role==='authenticated'
       && user.email_confirmed_at && !user.is_anonymous && !user.deleted_at
       && (!user.banned_until || Date.parse(user.banned_until)<=now)
-    )) return true;
+    );
+    if (account) return account;
 
     const total=response.headers.get('x-total-count');
     if (total!==null && !/^\d+$/.test(total)) throw new AlianzaLookupUnavailable('invalid_pagination');
     const hasNext=total===null ? result.data.users.length===authPageSize : Number(total)>page*authPageSize;
-    if (!hasNext) return false;
+    if (!hasNext) return undefined;
   }
   throw new AlianzaLookupUnavailable('result_limit');
+}
+
+export async function isActiveAlianzaMember(value:unknown,options:LookupOptions={}) {
+  return Boolean(await findActiveAlianzaAccount(value,options));
+}
+
+const businessProfileSchema=z.array(z.object({business_name:z.string().nullable(),bio:z.string().nullable()})).max(1);
+
+export async function readAlianzaBusinessProfile(email:string,options:LookupOptions={}) {
+  const account=await findActiveAlianzaAccount(email,options);
+  if (!account) return null;
+  if (!account.id) throw new AlianzaLookupUnavailable('missing_account_id');
+  const {url:base,key}=readSettings(options.env || process.env);
+  const url=new URL('/rest/v1/profiles',base);
+  url.search=new URLSearchParams({id:`eq.${account.id}`,select:'business_name,bio',limit:'2'}).toString();
+  const headers:Record<string,string>={apikey:key,Accept:'application/json'};
+  if (!key.startsWith('sb_secret_')) headers.Authorization=`Bearer ${key}`;
+  let response:Response;
+  try {
+    response=await (options.fetchImpl || fetch)(url,{
+      method:'GET',redirect:'error',headers,signal:AbortSignal.timeout(options.timeoutMs ?? 5000)
+    });
+  } catch {
+    throw new AlianzaLookupUnavailable('profile_network_failure');
+  }
+  if (!response.ok) throw new AlianzaLookupUnavailable(`profile_upstream_${response.status}`);
+  const result=businessProfileSchema.safeParse(await response.json().catch(()=>null));
+  if (!result.success) throw new AlianzaLookupUnavailable('invalid_profile_payload');
+  const profile=result.data[0];
+  return {businessName:profile?.business_name?.trim()||'',bio:profile?.bio?.trim()||''};
 }
 
 export async function verifyTurnstile(

@@ -4,10 +4,11 @@ import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import bcrypt from 'bcryptjs';
 
-type FixtureAuthUser={email:string;role:string;email_confirmed_at:string|null;banned_until?:string};
+type FixtureAuthUser={id:string;email:string;role:string;email_confirmed_at:string|null;banned_until?:string};
 const authUsers=new Map<string,FixtureAuthUser>();
+const profiles=new Map<string,{business_name:string|null;bio:string|null}>();
 function addAuthUser(email:string,overrides:Partial<FixtureAuthUser>={}) {
-  authUsers.set(email,{email,role:'authenticated',email_confirmed_at:'2026-01-01T00:00:00Z',...overrides});
+  authUsers.set(email,{id:authUsers.get(email)?.id??randomUUID(),email,role:'authenticated',email_confirmed_at:'2026-01-01T00:00:00Z',...overrides});
 }
 let membershipUnavailable=false,membershipRequests=0;
 const alianzaServer=createServer((req,res)=>{
@@ -16,6 +17,14 @@ const alianzaServer=createServer((req,res)=>{
   assert.equal(req.headers.apikey,'fixture-service-key');
   assert.equal(req.headers.authorization,'Bearer fixture-service-key');
   const url=new URL(req.url||'/',`http://${req.headers.host}`);
+  if (url.pathname==='/rest/v1/profiles') {
+    assert.equal(url.searchParams.get('select'),'business_name,bio');
+    const user=[...authUsers.values()].find(account=>url.searchParams.get('id')===`eq.${account.id}`);
+    assert(user,'The profile lookup must use the verified Auth ID.');
+    const profile=profiles.get(user.email);
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(profile?[profile]:[]));
+    return;
+  }
   assert.equal(url.pathname,'/auth/v1/admin/users');
   if (membershipUnavailable) {res.writeHead(503,{'Content-Type':'application/json'}).end('{"error":"fixture unavailable"}');return;}
   const email=url.searchParams.get('filter');
@@ -82,6 +91,7 @@ async function tokenFor(email:string,client=new Client()) {
 }
 
 try {
+  const host=new Client();
   await test('Non-members receive the generic response without local side effects',async()=>{
     const client=new Client();await client.boot();const before=membershipRequests;
     const response=await client.call('/alianza-enroll',{email:'nonmember@example.test'});
@@ -105,9 +115,9 @@ try {
   await test('Host accounts are rejected before membership lookup and standard password login still works',async()=>{
     const userId=randomUUID(),password='Admin-test-password-2026';
     await query("INSERT INTO Users(id,email,passwordHash,name,role,verified,status,source) VALUES(@id,'admin-alianza@example.test',@password,'Admin','host_admin',1,'active','local')",{id:userId,password:await bcrypt.hash(password,12)});
-    addAuthUser('admin-alianza@example.test');const client=new Client();await client.boot();const before=membershipRequests;
-    const denied=await client.call('/alianza-enroll',{email:'admin-alianza@example.test'});assert.equal(denied.status,403);assert.equal(denied.data.code,'admin_forbidden');assert.equal(membershipRequests,before);
-    const login=await client.call('/auth/login',{email:'admin-alianza@example.test',password});assert.equal(login.status,200);assert(client.jar.get('sw_session'));
+    addAuthUser('admin-alianza@example.test');await host.boot();const before=membershipRequests;
+    const denied=await host.call('/alianza-enroll',{email:'admin-alianza@example.test'});assert.equal(denied.status,403);assert.equal(denied.data.code,'admin_forbidden');assert.equal(membershipRequests,before);
+    const login=await host.call('/auth/login',{email:'admin-alianza@example.test',password});assert.equal(login.status,200);assert(host.jar.get('sw_session'));
   });
 
   await test('Other roles and disabled vendors are never mutated or reactivated',async()=>{
@@ -146,6 +156,67 @@ try {
     assert.deepEqual((await other.call('/inventory')).data.items,[]);
     const update=await other.call(`/inventory/${primaryItemId}`,{name:'Stolen',sku:'COFFEE-1',category:'food',description:'',price:'1.00',stock:1,status:'active'},'PATCH');assert.equal(update.status,404);
     assert.equal((await primary.call('/inventory')).data.items[0].name,'Coffee beans');
+  });
+
+  await test('A complete Alianza profile creates one approved, publicly listed store without another login',async()=>{
+    const email='vendor-one@example.test';
+    profiles.set(email,{business_name:'  Coffee Company  ',bio:null});
+    const missing=await primary.call('/inventory/store',{});
+    assert.equal(missing.status,200,JSON.stringify(missing.data));
+    assert.deepEqual(missing.data,{store:null,missing:['bio']});
+    assert.equal((await primary.boot()).authenticated,true);
+
+    const bio='Small-batch coffee roasted fresh.';
+    profiles.set(email,{business_name:'  Coffee Company  ',bio});
+    const activated=await Promise.all([primary.call('/inventory/store',{}),primary.call('/inventory/store',{})]);
+    const store=activated[0].data.store;
+    for (const activation of activated) {
+      assert.equal(activation.status,200,JSON.stringify(activation.data));
+      assert.deepEqual(activation.data.store,store);
+    }
+    assert.equal(store.name,'Coffee Company');
+    assert.equal(store.status,'approved');
+    assert.equal((await primary.boot()).store.id,store.id);
+    const publicClient=new Client();
+    const storefront=await publicClient.call(`/stores/${store.slug}`);
+    assert.equal(storefront.status,200,JSON.stringify(storefront.data));
+    assert.equal(storefront.data.theme.about,bio);
+    const directory=await publicClient.call('/bootstrap');
+    assert(directory.data.vendors.some((vendor:{id:string})=>vendor.id===store.id));
+    const dashboard=await host.call('/admin/dashboard');
+    assert.equal(dashboard.status,200,JSON.stringify(dashboard.data));
+    assert(dashboard.data.vendors.some((vendor:{id:string;status:string})=>vendor.id===store.id&&vendor.status==='approved'));
+  });
+
+  await test('Alianza listings use the marketplace form data and require host approval before going public',async()=>{
+    const listing={name:'Coffee beans',description:'Fresh roast',category:'food',currency:'USD',
+      itemType:'physical',status:'published',data:{processingTime:'2 days',translations:{es:{name:'Café'}}},
+      variants:[{sku:'COFFEE-1',label:'Default',price:'19.00',stock:6}],legacyItemId:primaryItemId};
+    const unauthorized=await new Client();
+    await unauthorized.boot();
+    assert.equal((await unauthorized.call('/inventory/listings',listing)).status,401);
+
+    profiles.set('vendor-two@example.test',{business_name:'Another Store',bio:'Another store bio'});
+    assert.equal((await other.call('/inventory/store',{})).status,200);
+    assert.equal((await other.call('/inventory/listings',listing)).status,404);
+    const created=await primary.call('/inventory/listings',listing);
+    assert.equal(created.status,201,JSON.stringify(created.data));
+    assert.equal(created.data.id,primaryItemId);
+
+    const saved=(await primary.call('/inventory/listings')).data.items[0];
+    assert.equal(saved.status,'pending_review');
+    assert.deepEqual(saved.data,listing.data);
+    assert.equal(saved.variants[0].sku,'COFFEE-1');
+    assert.equal((await other.call('/inventory/listings')).data.items.length,0);
+    assert.equal((await other.call(`/inventory/listings/${saved.id}`,{...listing,version:saved.version},'PUT')).status,404);
+
+    const dashboard=await host.call('/admin/dashboard');
+    assert(dashboard.data.products.some((product:{id:string;status:string})=>product.id===saved.id&&product.status==='pending_review'));
+    assert.deepEqual((await unauthorized.call(`/stores/${saved.vendorSlug}`)).data.products,[]);
+    const approval=await host.call(`/admin/products/${saved.id}/review`,{status:'published',reason:'Fixture approval'});
+    assert.equal(approval.status,200,JSON.stringify(approval.data));
+    assert.equal((await unauthorized.call(`/stores/${saved.vendorSlug}`)).data.products[0].id,saved.id);
+    assert.equal((await primary.call('/inventory')).data.items[0].id,primaryItemId);
   });
 
   await test('Cross-site mutations are rejected by the existing origin and CSRF boundary',async()=>{

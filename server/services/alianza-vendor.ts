@@ -7,6 +7,12 @@ import { query, transaction, type Db } from '../db.js';
 import { id, token, hash, assert, AppError } from '../util.js';
 import { AlianzaLookupUnavailable, isActiveAlianzaMember, normalizeAlianzaEmail, verifyTurnstile } from '../alianza.js';
 import { alianzaMailState, deliverAlianzaResendMail } from './alianza-mail.js';
+import { activateAlianzaStore, findAlianzaStore } from './alianza-store.js';
+import { listProducts, saveProduct } from './marketplace.js';
+import { storeUpload, uploadListingMedia } from '../gallery-media.js';
+import { storeDigitalAsset, uploadDigitalAsset } from './digital.js';
+import { paymentPolicy } from '../payments/runtime.js';
+import { websiteCategories } from './website.js';
 
 export const ALIANZA_GENERIC_RESPONSE='If this is an active Alianza email, a login link has been sent.';
 export const ALIANZA_VENDOR_COOKIE='__Host-alianza_vendor_session';
@@ -107,6 +113,13 @@ async function readVendorSession(req: Request, target?: Db) {
   return session;
 }
 
+async function requireAlianzaStore(req:Request) {
+  const vendor=await readVendorSession(req);
+  const store=await findAlianzaStore(vendor.userId);
+  assert(store?.status==='approved','Your store must be active to manage listings.',403);
+  return {vendor,store};
+}
+
 export async function cleanupAlianzaVendorAuth() {
   await query('DELETE FROM AlianzaMagicTokens WHERE expiresAt<DATEADD(day,-1,SYSUTCDATETIME()) OR usedAt<DATEADD(day,-1,SYSUTCDATETIME())');
   await query('DELETE FROM AlianzaVendorSessions WHERE expiresAt<SYSUTCDATETIME() OR revokedAt<DATEADD(day,-1,SYSUTCDATETIME())');
@@ -196,8 +209,9 @@ alianzaVendor.get('/inventory/session',async(req,res,next)=>{
   if (!req.cookies[ALIANZA_VENDOR_COOKIE]) return res.json({authenticated:false,csrf,botSiteKey,botRequired:!!process.env.TURNSTILE_SECRET_KEY});
   try {
     const vendor=await readVendorSession(req);
-    const categories=await query('SELECT slug,name FROM Categories ORDER BY name');
-    res.json({authenticated:true,email:vendor.email,csrf,botSiteKey,botRequired:!!process.env.TURNSTILE_SECRET_KEY,categories});
+    const categories=(await websiteCategories()).filter(category=>category.visible);
+    const store=await findAlianzaStore(vendor.userId);
+    res.json({authenticated:true,email:vendor.email,csrf,botSiteKey,botRequired:!!process.env.TURNSTILE_SECRET_KEY,categories,store,currency:paymentPolicy().currency});
   } catch (error) {
     if (error instanceof AppError && error.status===401) {
       clearVendorCookie(res);
@@ -205,6 +219,52 @@ alianzaVendor.get('/inventory/session',async(req,res,next)=>{
     }
     next(error);
   }
+});
+
+alianzaVendor.post('/inventory/store',async(req,res)=>{
+  const vendor=await readVendorSession(req);
+  try { res.json(await activateAlianzaStore(vendor.userId,vendor.email)); }
+  catch (error) {
+    if (!membershipFailure(error)) throw error;
+    throw new AppError(503,'Alianza business profile is temporarily unavailable. Try again shortly.','alianza_profile_unavailable');
+  }
+});
+
+alianzaVendor.get('/inventory/listings',async(req,res)=>{
+  const {store}=await requireAlianzaStore(req);
+  res.json({items:await listProducts('p.vendorId=@vendor',{vendor:store.id},true)});
+});
+
+alianzaVendor.post('/inventory/listings',async(req,res)=>{
+  const {vendor,store}=await requireAlianzaStore(req);
+  const {legacyItemId}=z.object({legacyItemId:z.uuid().optional()}).parse(req.body);
+  if (legacyItemId) {
+    const [legacy]=await query('SELECT id FROM AlianzaInventoryItems WHERE id=@id AND vendorId=@vendor',{id:legacyItemId,vendor:vendor.userId});
+    assert(legacy,'Inventory item not found.',404);
+  }
+  res.status(201).json(await saveProduct(store,{...req.body,status:'pending_review'},undefined,legacyItemId));
+});
+
+alianzaVendor.put('/inventory/listings/:id',async(req,res)=>{
+  const {store}=await requireAlianzaStore(req);
+  const itemId=z.uuid().parse(req.params.id);
+  res.json(await saveProduct(store,{...req.body,status:'pending_review'},itemId));
+});
+
+alianzaVendor.post('/inventory/listing-media',async(req,_res,next)=>{
+  await requireAlianzaStore(req);
+  next();
+},uploadListingMedia,async(req,res)=>{
+  const {store}=await requireAlianzaStore(req);
+  res.json(await storeUpload(req.file,store.id));
+});
+
+alianzaVendor.post('/inventory/digital-assets',async(req,_res,next)=>{
+  await requireAlianzaStore(req);
+  next();
+},uploadDigitalAsset,async(req,res)=>{
+  const {store}=await requireAlianzaStore(req);
+  res.json(await storeDigitalAsset(req.file,store.id));
 });
 
 alianzaVendor.post('/alianza-auth/logout',async(req,res)=>{
