@@ -29,6 +29,12 @@ Required production values include:
 
 Leave `PORT` under IIS control. `web.config` maps the assigned `HTTP_PLATFORM_PORT` and binds Node to `127.0.0.1`.
 
+## In-app page embedding
+
+Set `APP_EMBED_ORIGINS` to the exact HTTPS origin of the trusted page that contains the frame. Use a comma-separated list if the app has multiple trusted ancestors. For example, `APP_EMBED_ORIGINS=https://app.example.com` permits that origin to embed `/` and `/inventory` on the public marketplace host. A blank or invalid value keeps the standard same-origin policy. After setting the value, recycle the application pool and verify both pages in the app.
+
+The referrer in the access log for a failed request can help identify the app's origin when the app supplies it. Check sign-in separately after the pages load. Browsers can withhold the session and CSRF cookies in cross-site frames.
+
 ## Database initialization
 
 Run all migrations against the provider-assigned database before starting the production API:
