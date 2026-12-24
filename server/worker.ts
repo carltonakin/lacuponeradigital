@@ -14,7 +14,8 @@ import { id,token,hash } from './util.js';
 import nodemailer from 'nodemailer';
 import { mkdir,writeFile } from 'node:fs/promises';
 import {cleanupAlianzaVendorAuth} from './services/alianza-vendor.js';
-import {expireUndeliverableAlianzaMail} from './services/alianza-mail.js';
+import {expireUndeliverableSignInMail,readQueuedSignInMail} from './services/sign-in-mail.js';
+import {signInMailPrefix} from './sign-in-code.js';
 async function processEvent(e:any){const event=parse(e.data);let data=event.data;
  if((e.provider==='stripe'&&event.type.startsWith('charge.dispute.'))||(e.provider==='paypal'&&event.type.startsWith('CUSTOMER.DISPUTE.'))){await reconcileDispute(e.provider,data.id||data.dispute_id);return;}
  if(e.provider==='stripe'&&event.type==='account.updated')data=await stripeClient().accounts.retrieve(data.id);
@@ -27,6 +28,10 @@ async function processEvent(e:any){const event=parse(e.data);let data=event.data
 }
 async function deliver(message:any){const data=parse(message.data);if(message.type==='transfer_reversal'){const existing=(await query('SELECT state FROM RefundTransferReversals WHERE refundId=@id',{id:data.refundId}))[0];if(existing?.state==='succeeded')return;const reversal=await stripeReverse(data.transferId,data.amount,data.currency,`reversal:${data.refundId}`);await transaction(async tx=>{const row=(await query('SELECT state FROM RefundTransferReversals WITH(UPDLOCK) WHERE refundId=@id',{id:data.refundId},tx))[0];if(row?.state==='succeeded')return;await query("UPDATE RefundTransferReversals SET state='succeeded',externalId=@external WHERE refundId=@id",{id:data.refundId,external:reversal.id},tx);const journal=id();for(const [account,value] of [['vendor_available',minor(data.amount,data.currency)],['vendor_pending',-minor(data.amount,data.currency)]] as [string,bigint][]){await query('INSERT INTO LedgerEntries(id,journalId,vendorId,orderId,account,currency,amount,source) VALUES(@id,@journal,@vendor,@order,@account,@currency,@amount,@source)',{id:id(),journal,vendor:data.vendorId,order:data.orderId,account,currency:data.currency,amount:amount(value,data.currency),source:`transfer_reversal:${data.refundId}`},tx);}});return;}
  let mail=data;
+ if(message.type==='email'&&message.source.startsWith(signInMailPrefix)){
+   mail=await readQueuedSignInMail(message.id,data);
+   if(!mail)return false;
+ }
  if(message.type!=='email'){const o=data.orderId?(await query('SELECT address FROM Orders WHERE id=@id',{id:data.orderId}))[0]:null;if(message.type==='vendor_order'){const v=(await query('SELECT u.email FROM Vendors v JOIN Users u ON u.id=v.ownerId WHERE v.id=@id',{id:data.vendorId}))[0];mail={to:v?.email,subject:'New Lacuponera Digital order',text:`View your order in ${config.origin}/vendor`};}else mail={to:parse(o?.address).email,subject:`Lacuponera Digital ${message.type} update`,text:`Your order ${data.orderId} has an update. ${data.state||''} ${data.carrier||''} ${data.tracking||''}`};}
  if(!mail.to)return;
  if(!process.env.SMTP_HOST){if(config.production)throw new Error('SMTP is not configured');await mkdir(`${config.dataDir}/mail`,{recursive:true});await writeFile(`${config.dataDir}/mail/${message.id}.json`,JSON.stringify(mail,null,2));return;}
@@ -51,8 +56,8 @@ async function runTick(){
  for (const order of expired) await releaseOrder(order.id);
  await processTransfers();
  const refunds=await query("SELECT id FROM Refunds WHERE state IN ('pending','provider_succeeded') AND nextAttemptAt<=SYSUTCDATETIME() AND attempts<8");for(const r of refunds){try{await processRefund(r.id);}catch{/* retry without rewriting historical ledger */}}
- await expireUndeliverableAlianzaMail();
+ await expireUndeliverableSignInMail();
  const messages=await query("UPDATE TOP(20) OutboxMessages WITH(READPAST,UPDLOCK) SET state='processing',lockedAt=SYSUTCDATETIME(),attempts=attempts+1 OUTPUT inserted.* WHERE (state='pending' OR (state='processing' AND lockedAt<DATEADD(minute,-10,SYSUTCDATETIME()))) AND nextAttemptAt<=SYSUTCDATETIME() AND attempts<8");
- for(const m of messages){try{await deliver(m);await query('UPDATE OutboxMessages SET state=@state WHERE id=@id',{id:m.id,state:!process.env.SMTP_HOST&&!config.production?'local_preview':'sent'});}catch{await query("UPDATE OutboxMessages SET state='pending',nextAttemptAt=DATEADD(minute,@delay,SYSUTCDATETIME()),lastError='Delivery failed; check service configuration' WHERE id=@id",{id:m.id,delay:Math.min(60,2**m.attempts)});}}
+ for(const m of messages){try{const delivered=await deliver(m);await query('UPDATE OutboxMessages SET state=@state WHERE id=@id',{id:m.id,state:delivered===false?'expired':!process.env.SMTP_HOST&&!config.production?'local_preview':'sent'});}catch{await query("UPDATE OutboxMessages SET state='pending',nextAttemptAt=DATEADD(minute,@delay,SYSUTCDATETIME()),lastError='Delivery failed; check service configuration' WHERE id=@id",{id:m.id,delay:Math.min(60,2**m.attempts)});}}
 }
 if(process.env.LACUPONERA_DIGITAL_TEST_IMPORT!=='true'){console.log('Lacuponera Digital worker started. Nonproduction email is saved to .local/mail.');const run=async()=>{try{await tick();}catch(e){console.error('Worker tick failed',e instanceof Error?e.message:'unknown');}};let running=false;const serialRun=async()=>{if(running)return;running=true;try{await run();}finally{running=false;}};await serialRun();const timer=setInterval(serialRun,30000);process.on('SIGINT',async()=>{clearInterval(timer);await closeDb();process.exit(0);});}

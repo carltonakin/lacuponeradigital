@@ -1,7 +1,7 @@
 import {useRef, useState} from 'react';
 import {Upload} from 'lucide-react';
 import {galleryCover, locales, orderedGallery, type GalleryMedia} from '../shared/website-model';
-import {csrf} from './api';
+import {csrf,inInventoryFrame} from './api';
 import {t} from './i18n';
 import {websiteMediaLimits} from './website-view';
 
@@ -15,6 +15,7 @@ export function uploadGalleryFile(path: string, file: File, progress: (value: nu
     const request = new XMLHttpRequest();
     request.open('POST', '/api' + path);
     request.setRequestHeader('X-CSRF-Token', csrfToken);
+    if (path==='/inventory/listing-media'&&inInventoryFrame()) request.setRequestHeader('X-Inventory-Embed','1');
     request.responseType = 'json';
     request.timeout = 5 * 60 * 1000;
     request.upload.onprogress = event => {

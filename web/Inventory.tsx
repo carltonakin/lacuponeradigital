@@ -1,8 +1,9 @@
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
 import {Boxes,CheckCircle2,LogOut,PackagePlus,Pencil,RefreshCw,Send} from 'lucide-react';
-import {money} from './api';
+import {inInventoryFrame,money} from './api';
 import {statusLabel} from './i18n';
 import {ProductEditor} from './ProductEditor';
+import {CodeInput} from './SignInCode';
 import './inventory.css';
 
 type Store={id:string;name:string;slug:string;status:string};
@@ -15,11 +16,12 @@ type Editing=Listing|{legacyItemId:string;name:string;category:string;descriptio
 type TurnstileApi={render:(node:HTMLElement,options:Record<string,unknown>)=>string;reset:(id:string)=>void;remove:(id:string)=>void};
 declare global { interface Window {turnstile?:TurnstileApi} }
 
-const generic='If this is an active Alianza email, a sign-in link has been sent. Open it once to return here signed in.';
 const profileFields:Record<ProfileField,string>={business_name:'Business name',bio:'Bio'};
 
 async function jsonRequest(path:string,options:RequestInit={}) {
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options});
+  const headers=new Headers(options.headers);
+  if (inInventoryFrame()) headers.set('X-Inventory-Embed','1');
+  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,headers});
   const data=await response.json().catch(()=>({error:'The server returned an invalid response.'}));
   if (!response.ok) {
     const error=new Error(data.error || 'Something went wrong. Please try again.') as Error & {status:number;code?:string};
@@ -40,16 +42,17 @@ function inventoryRequest(path:string,csrf:string,body?:unknown,method?:string) 
 export function Inventory() {
   const [session,setSession]=useState<SessionState|null>(null),[items,setItems]=useState<Listing[]>([]),[legacyItems,setLegacyItems]=useState<LegacyItem[]>([]);
   const [email,setEmail]=useState(''),[editing,setEditing]=useState<Editing|null>(null),[missing,setMissing]=useState<ProfileField[]>([]);
-  const [busy,setBusy]=useState(false),[loadingItems,setLoadingItems]=useState(false),[linkSent,setLinkSent]=useState(false);
+  const [busy,setBusy]=useState(false),[loadingItems,setLoadingItems]=useState(false);
+  const [requestId,setRequestId]=useState(''),[code,setCode]=useState('');
   const [message,setMessage]=useState(''),[error,setError]=useState('');
   const [botToken,setBotToken]=useState(''),turnstileNode=useRef<HTMLDivElement>(null),turnstileId=useRef('');
   const checkingSession=useRef(false);
 
   const handleWorkspaceError=useCallback((failure:Error&{status?:number})=>{
     if (failure.status===401) {
-      setItems([]);setLegacyItems([]);setEditing(null);setMissing([]);setLinkSent(false);
+      setItems([]);setLegacyItems([]);setEditing(null);setMissing([]);setRequestId('');setCode('');
       setSession(current=>current?{...current,authenticated:false,email:undefined,store:null}:current);
-      setError('Your session expired. Request a new sign-in link to continue.');
+      setError('Your session expired. Request a new sign-in code to continue.');
     } else setError(failure.message);
   },[]);
 
@@ -74,29 +77,19 @@ export function Inventory() {
   },[handleWorkspaceError]);
 
   const checkSession=useCallback(async()=>{
-    if (checkingSession.current) return;
+    if (checkingSession.current) return false;
     checkingSession.current=true;
     try {
       const value:SessionState=await jsonRequest('/api/inventory/session');
       setSession(value);
       if (value.authenticated) {
-        setMessage('');setError('');setLinkSent(false);
+        setMessage('');setError('');setRequestId('');setCode('');
         await loadWorkspace(value);
       }
-    } catch (caught) { setError((caught as Error).message); }
+      return value.authenticated;
+    } catch (caught) { setError((caught as Error).message);return false; }
     finally { checkingSession.current=false; }
   },[loadWorkspace]);
-
-  useEffect(()=>{
-    if (!linkSent) return;
-    const checkWhenVisible=()=>{if (document.visibilityState==='visible') void checkSession();};
-    window.addEventListener('focus',checkWhenVisible);
-    document.addEventListener('visibilitychange',checkWhenVisible);
-    return()=>{
-      window.removeEventListener('focus',checkWhenVisible);
-      document.removeEventListener('visibilitychange',checkWhenVisible);
-    };
-  },[linkSent,checkSession]);
 
   async function listingRequest(path:string,body?:unknown,method?:string) {
     if (!session?.authenticated) throw new Error('Sign in to continue.');
@@ -109,14 +102,13 @@ export function Inventory() {
 
   useEffect(()=>{
     const authError=new URLSearchParams(location.search).get('auth_error');
-    if (authError==='expired') setError('This login link is invalid, expired, or already used. Request a new link below.');
-    if (authError==='unavailable') setError('Alianza membership could not be verified right now. Please request a new link later.');
+    if (authError) setMessage('Sign-in now uses email codes. Request a code below.');
     if (authError) history.replaceState({},'',location.pathname);
     void checkSession();
   },[checkSession]);
 
   useEffect(()=>{
-    if (!session?.botSiteKey || !turnstileNode.current || session.authenticated) return;
+    if (!session?.botSiteKey || !turnstileNode.current || session.authenticated || requestId) return;
     let cancelled=false;
     const render=()=>{
       if (cancelled || !window.turnstile || !turnstileNode.current || turnstileId.current) return;
@@ -132,22 +124,25 @@ export function Inventory() {
     }
     script.addEventListener('load',render);render();
     return()=>{cancelled=true;script?.removeEventListener('load',render);if(turnstileId.current&&window.turnstile){window.turnstile.remove(turnstileId.current);turnstileId.current='';}};
-  },[session?.botSiteKey,session?.authenticated]);
+  },[session?.botSiteKey,session?.authenticated,requestId]);
 
-  async function enroll(event:FormEvent<HTMLFormElement>) {
+  async function signIn(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();if(!session)return;
-    setBusy(true);setError('');setMessage('');
+    setBusy(true);setError('');
     try {
-      const result=await jsonRequest('/api/alianza-enroll',{
-        method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
-        body:JSON.stringify({email,botToken:botToken||undefined})
-      });
-      setLinkSent(true);
-      setMessage(result.message ? `${result.message} Open it once to return here signed in.` : generic);
-      if (turnstileId.current&&window.turnstile) {window.turnstile.reset(turnstileId.current);setBotToken('');}
+      if (requestId) {
+        await inventoryRequest('/alianza-auth/code/verify',session.csrf,{requestId,code});
+        setRequestId('');setCode('');setMessage('');
+        if (!await checkSession()) {
+          setError(current=>current||'This browser could not keep your inventory session. Check that the app allows site cookies.');
+        }
+      } else {
+        const result=await inventoryRequest('/alianza-enroll',session.csrf,{email,botToken:botToken||undefined});
+        setRequestId(result.requestId);setMessage(result.message);setBotToken('');
+      }
     } catch (caught) {
       const failure=caught as Error & {status?:number;code?:string};
-      setError(failure.code==='admin_forbidden'?'Administrator accounts must use the standard sign-in.':failure.status===429?'Too many requests. Please wait 15 minutes before trying again.':failure.message);
+      setError(failure.code==='csrf'&&inInventoryFrame()?'This app browser did not accept the inventory cookies.':failure.message);
     } finally { setBusy(false); }
   }
 
@@ -156,7 +151,7 @@ export function Inventory() {
     setBusy(true);setError('');setMessage('');
     try {
       await inventoryRequest('/alianza-auth/logout',session.csrf,{});
-      setItems([]);setLegacyItems([]);setEditing(null);setMissing([]);setLinkSent(false);
+      setItems([]);setLegacyItems([]);setEditing(null);setMissing([]);setRequestId('');setCode('');
       setSession({...session,authenticated:false,email:undefined,store:null});
     } catch (caught) { setError((caught as Error).message); }
     finally {setBusy(false);}
@@ -191,13 +186,18 @@ export function Inventory() {
       </div>
 
       {!session.authenticated?<section className="inventory-login-card">
-        <div><h2>Sign in to your inventory</h2><p>Use your Alianza email. After you verify it, you can return to this page without signing in each time.</p></div>
-        <form onSubmit={enroll}>
-          <label><span>Email</span><input type="email" autoComplete="email" required maxLength={254} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label>
-          {session.botSiteKey&&<div ref={turnstileNode} className="inventory-turnstile"/>}
-          {session.botRequired&&!session.botSiteKey&&<p className="inventory-error" role="alert">Bot protection is not fully configured. Contact support before requesting a link.</p>}
-          <button className="inventory-primary" disabled={busy||!email||(session.botRequired&&(!session.botSiteKey||!botToken))}>{busy?<RefreshCw className="spin" size={17}/>:<Send size={17}/>} {busy?'Sending…':linkSent?'Send another sign-in link':'Send sign-in link'}</button>
-          <small>The link expires in 30 minutes and can be used once.</small>
+        <div><h2>Sign in to your inventory</h2><p>Use your Alianza email to get a 6-digit code. Enter the code here to sign in.</p></div>
+        <form onSubmit={signIn}>
+          {requestId?<label><span>6-digit sign-in code</span><CodeInput value={code} onChange={setCode}/></label>:<>
+            <label><span>Email</span><input type="email" autoComplete="email" required maxLength={254} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label>
+            {session.botSiteKey&&<div ref={turnstileNode} className="inventory-turnstile"/>}
+            {session.botRequired&&!session.botSiteKey&&<p className="inventory-error" role="alert">Bot protection is not fully configured. Contact support before requesting a code.</p>}
+          </>}
+          <button className="inventory-primary" disabled={busy||(requestId?code.length!==6:!email||(session.botRequired&&(!session.botSiteKey||!botToken)))}>
+            {busy?<RefreshCw className="spin" size={17}/>:<Send size={17}/>} {busy?'One moment…':requestId?'Sign in':'Email me a code'}
+          </button>
+          {requestId&&<button type="button" className="inventory-quiet" disabled={busy} onClick={()=>{setRequestId('');setCode('');setMessage('');setError('');}}>Get another code or change email</button>}
+          <small>The code expires in 10 minutes and can be used once.</small>
         </form>
       </section>:<div className="inventory-workspace">
         {isApproved?<section className="inventory-list" aria-labelledby="inventory-list-title">

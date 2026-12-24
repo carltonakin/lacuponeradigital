@@ -1,13 +1,14 @@
 import {readAlianzaBusinessProfile} from '../alianza.js';
 import {query,transaction,type Db} from '../db.js';
 import {assert,id} from '../util.js';
+import {isAccountCodeRole} from '../auth.js';
 
 type InventoryStore = {id:string;name:string;slug:string;status:string};
 
 export async function findAlianzaStore(userId:string,db?:Db) {
   const [store]=await query<InventoryStore>(`
-    SELECT id,name,slug,status FROM Vendors
-    WHERE id=@user AND ownerId=@user AND JSON_VALUE(data,'$.source')='alianza_app'
+    SELECT TOP(1) id,name,slug,status FROM Vendors WHERE ownerId=@user
+    ORDER BY CASE WHEN id=@user AND JSON_VALUE(data,'$.source')='alianza_app' THEN 0 ELSE 1 END,createdAt,id
   `,{user:userId},db);
   return store??null;
 }
@@ -29,7 +30,7 @@ export async function activateAlianzaStore(userId:string,email:string) {
 
   return transaction(async tx=>{
     const [user]=await query('SELECT role,status FROM Users WITH(UPDLOCK,HOLDLOCK) WHERE id=@user AND email=@email',{user:userId,email},tx);
-    assert(user?.role==='vendor' && user.status==='active','This account no longer has vendor access.',403);
+    assert(isAccountCodeRole(user?.role) && user.status==='active','This account no longer has vendor access.',403);
     const provisioned=await findAlianzaStore(userId,tx);
     if (provisioned) return {store:provisioned,missing:[]};
     const [other]=await query('SELECT TOP(1) id FROM Vendors WITH(UPDLOCK,HOLDLOCK) WHERE ownerId=@user OR id=@user',{user:userId},tx);

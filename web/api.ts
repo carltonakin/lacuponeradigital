@@ -2,6 +2,7 @@ import {numberLocale, t} from './i18n';
 
 export let csrf='';
 export function setCsrf(value:string){csrf=value;}
+export const inInventoryFrame=()=>window.self!==window.top;
 export async function api(path:string,body?:unknown,method?:string,headers:Record<string,string>={}){
  const form=body instanceof FormData;
  const response=await fetch(`/api${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{...(!form?{'Content-Type':'application/json'}:{}),'X-CSRF-Token':csrf,...headers},body:body===undefined?undefined:form?body:JSON.stringify(body)});

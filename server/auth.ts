@@ -1,18 +1,26 @@
 import type { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
-import { query, transaction } from './db.js';
+import { query, transaction, type Db } from './db.js';
 import { id, token, hash, assert } from './util.js';
 import { config } from './config.js';
 export type User = { id: string; email: string; name: string; role: string; verified: boolean };
+export const isAccountCodeRole=(role?:string)=>role==='customer'||role==='vendor';
 declare module 'express-serve-static-core' { interface Request { user?: User; vendor?: any; cartId?: string; tenant?: string; } }
 export async function session(req: Request, _res: Response, next: NextFunction) {
   const value = req.cookies.sw_session;
-  if (value) req.user = (await query<User>('SELECT u.id,u.email,u.name,u.role,u.verified FROM Sessions s JOIN Users u ON u.id=s.userId WHERE s.tokenHash=@hash AND s.expiresAt>SYSUTCDATETIME()', {hash:hash(value)}))[0];
+  if (typeof value==='string') req.user = (await query<User>("SELECT u.id,u.email,u.name,u.role,u.verified FROM Sessions s JOIN Users u ON u.id=s.userId WHERE s.tokenHash=@hash AND s.expiresAt>SYSUTCDATETIME() AND u.status='active'", {hash:hash(value)}))[0];
   next();
 }
-export async function signIn(res: Response, userId: string) {
-  const value=token(); await query('INSERT INTO Sessions(tokenHash,userId,csrf,expiresAt) VALUES(@hash,@user,@csrf,DATEADD(day,7,SYSUTCDATETIME()))',{hash:hash(value),user:userId,csrf:token()});
+export async function createAccountSession(userId:string,target?:Db) {
+  const value=token();
+  await query('INSERT INTO Sessions(tokenHash,userId,csrf,expiresAt) VALUES(@hash,@user,@csrf,DATEADD(day,7,SYSUTCDATETIME()))',{hash:hash(value),user:userId,csrf:token()},target);
+  return value;
+}
+export function setAccountSessionCookie(res:Response,value:string) {
   res.cookie('sw_session',value,{httpOnly:true,secure:config.production,sameSite:'lax',maxAge:7*86400000,path:'/'});
+}
+export async function signIn(res: Response, userId: string) {
+  setAccountSessionCookie(res,await createAccountSession(userId));
 }
 export function authenticated(req: Request) { assert(req.user, 'Please sign in.',401); return req.user; }
 export function admin(req: Request, roles=['host_admin']) { const user=authenticated(req); assert(roles.includes(user.role),'This action requires a permitted host role.',403); return user; }

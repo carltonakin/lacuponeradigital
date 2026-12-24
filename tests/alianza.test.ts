@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from 'vitest';
 import {AlianzaLookupUnavailable,isActiveAlianzaMember,normalizeAlianzaEmail,verifyTurnstile} from '../server/alianza';
-import {ALIANZA_SESSION_SECONDS,alianzaCookieOptions,alianzaInventoryInput} from '../server/services/alianza-vendor';
+import {ALIANZA_SESSION_SECONDS,alianzaCookieOptions} from '../server/inventory-session';
+import {alianzaInventoryInput} from '../server/services/alianza-vendor';
 
 const env={
   ALIANZA_SUPABASE_URL:'https://alianza.example.test',
