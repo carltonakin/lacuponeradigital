@@ -4,10 +4,10 @@ import {ALIANZA_SESSION_SECONDS,alianzaCookieOptions,alianzaInventoryInput} from
 
 const env={
   ALIANZA_SUPABASE_URL:'https://alianza.example.test',
-  ALIANZA_SUPABASE_SERVICE_ROLE_KEY:'server-only-test-key',
-  ALIANZA_MEMBERS_TABLE:'members',ALIANZA_EMAIL_COLUMN:'email',
-  ALIANZA_ACTIVE_COLUMN:'status',ALIANZA_ACTIVE_VALUE:'active'
+  ALIANZA_SUPABASE_SERVICE_ROLE_KEY:'server-only-test-key'
 };
+const authUser={email:'VENDOR@example.com',role:'authenticated',email_confirmed_at:'2026-01-01T00:00:00Z'};
+const authResponse=(users:unknown[],total=users.length)=>Response.json({users},{headers:{'x-total-count':String(total)}});
 
 describe('Alianza membership lookup',()=>{
   it('normalizes an email and rejects wildcard matching characters',()=>{
@@ -17,22 +17,64 @@ describe('Alianza membership lookup',()=>{
     }
   });
 
-  it('uses one bounded GET with server credentials and requires an exact returned email',async()=>{
+  it('reads filtered Auth users with a GET, server credentials, and a timeout',async()=>{
     const fetchImpl=vi.fn(async(input:URL|RequestInfo,init?:RequestInit)=>{
       const url=new URL(String(input));
       expect(init?.method).toBe('GET');
       expect(init?.redirect).toBe('error');
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
       expect((init?.headers as Record<string,string>).apikey).toBe(env.ALIANZA_SUPABASE_SERVICE_ROLE_KEY);
-      expect(url.pathname).toBe('/rest/v1/members');
-      expect(url.searchParams.get('email')).toBe('ilike.vendor@example.com');
-      expect(url.searchParams.get('status')).toBe('eq.active');
-      return new Response(JSON.stringify([{id:'member-1',email:'VENDOR@example.com'}]),{status:200});
+      expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer server-only-test-key');
+      expect(url.pathname).toBe('/auth/v1/admin/users');
+      expect(url.searchParams.get('filter')).toBe('vendor@example.com');
+      expect(url.searchParams.get('page')).toBe('1');
+      return authResponse([authUser]);
     });
     await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl})).resolves.toBe(true);
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
 
-    const mismatch=vi.fn(async()=>new Response(JSON.stringify([{id:'member-2',email:'other@example.com'}]),{status:200}));
-    await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl:mismatch})).resolves.toBe(false);
+  it('sends a Supabase secret key through the API key header',async()=>{
+    const key='sb_secret_fixture';
+    const fetchImpl=vi.fn(async(_input:URL|RequestInfo,init?:RequestInit)=>{
+      expect(init?.headers).toEqual({apikey:key,Accept:'application/json'});
+      return authResponse([authUser]);
+    });
+    await expect(isActiveAlianzaMember('vendor@example.com',{
+      env:{...env,ALIANZA_SUPABASE_SERVICE_ROLE_KEY:key},fetchImpl
+    })).resolves.toBe(true);
+  });
+
+  it.each([
+    ['partial email match',{email:'other-vendor@example.com'}],
+    ['unconfirmed email',{email_confirmed_at:null,phone_confirmed_at:'2026-01-01T00:00:00Z'}],
+    ['currently banned account',{banned_until:'2099-01-01T00:00:00Z'}],
+    ['deleted account',{deleted_at:'2026-01-01T00:00:00Z'}],
+    ['anonymous account',{is_anonymous:true}],
+    ['different role',{role:'anon'}]
+  ])('rejects a %s',async(_label,override)=>{
+    const fetchImpl=vi.fn(async()=>authResponse([{...authUser,...override}]));
+    await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl})).resolves.toBe(false);
+  });
+
+  it('accepts an exact, confirmed account after its ban has expired',async()=>{
+    const fetchImpl=vi.fn(async()=>authResponse([{...authUser,banned_until:'2020-01-01T00:00:00Z'}]));
+    await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl})).resolves.toBe(true);
+  });
+
+  it('checks subsequent filtered pages under the same timeout and stops at its page limit',async()=>{
+    const other={...authUser,email:'another@example.com'};
+    const fetchImpl=vi.fn(async(input:URL|RequestInfo,_init?:RequestInit)=>{
+      const page=new URL(String(input)).searchParams.get('page');
+      return page==='2' ? authResponse([authUser],26) : authResponse(Array(25).fill(other),26);
+    });
+    await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl})).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[0][1]?.signal).toBe(fetchImpl.mock.calls[1][1]?.signal);
+
+    const tooMany=vi.fn(async()=>authResponse(Array(25).fill(other),150));
+    await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl:tooMany})).rejects.toMatchObject({reason:'result_limit'});
+    expect(tooMany).toHaveBeenCalledTimes(4);
   });
 
   it('fails closed for missing configuration, upstream failures, and malformed payloads',async()=>{
@@ -40,6 +82,9 @@ describe('Alianza membership lookup',()=>{
     await expect(isActiveAlianzaMember('vendor@example.com',{env:{...env,NODE_ENV:'production',ALIANZA_SUPABASE_URL:'http://alianza.example.test'}})).rejects.toBeInstanceOf(AlianzaLookupUnavailable);
     await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl:vi.fn(async()=>new Response('denied',{status:403}))})).rejects.toBeInstanceOf(AlianzaLookupUnavailable);
     await expect(isActiveAlianzaMember('vendor@example.com',{env,fetchImpl:vi.fn(async()=>new Response('{}',{status:200}))})).rejects.toBeInstanceOf(AlianzaLookupUnavailable);
+    await expect(isActiveAlianzaMember('vendor@example.com',{
+      env,fetchImpl:vi.fn(async()=>authResponse([{...authUser,banned_until:'unknown'}]))
+    })).rejects.toMatchObject({reason:'invalid_payload'});
   });
 });
 

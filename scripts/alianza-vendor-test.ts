@@ -4,7 +4,11 @@ import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import bcrypt from 'bcryptjs';
 
-const activeMembers=new Set<string>();
+type FixtureAuthUser={email:string;role:string;email_confirmed_at:string|null;banned_until?:string};
+const authUsers=new Map<string,FixtureAuthUser>();
+function addAuthUser(email:string,overrides:Partial<FixtureAuthUser>={}) {
+  authUsers.set(email,{email,role:'authenticated',email_confirmed_at:'2026-01-01T00:00:00Z',...overrides});
+}
 let membershipUnavailable=false,membershipRequests=0;
 const alianzaServer=createServer((req,res)=>{
   membershipRequests++;
@@ -12,11 +16,12 @@ const alianzaServer=createServer((req,res)=>{
   assert.equal(req.headers.apikey,'fixture-service-key');
   assert.equal(req.headers.authorization,'Bearer fixture-service-key');
   const url=new URL(req.url||'/',`http://${req.headers.host}`);
-  assert.equal(url.pathname,'/rest/v1/members');
+  assert.equal(url.pathname,'/auth/v1/admin/users');
   if (membershipUnavailable) {res.writeHead(503,{'Content-Type':'application/json'}).end('{"error":"fixture unavailable"}');return;}
-  const filter=url.searchParams.get('email')||'',email=filter.startsWith('ilike.')?filter.slice(6).toLowerCase():'';
-  const rows=activeMembers.has(email)?[{id:randomUUID(),email}]:[];
-  res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(rows));
+  const email=url.searchParams.get('filter');
+  assert(email,'Auth lookup must include an email filter.');
+  const user=authUsers.get(email);
+  res.writeHead(200,{'Content-Type':'application/json','X-Total-Count':user?'1':'0'}).end(JSON.stringify({users:user?[user]:[]}));
 });
 await new Promise<void>(resolve=>alianzaServer.listen(0,'127.0.0.1',resolve));
 const alianzaPort=(alianzaServer.address() as {port:number}).port;
@@ -28,10 +33,6 @@ process.env.MOCK_PAYMENTS_ENABLED='false';
 process.env.LACUPONERA_DIGITAL_TEST_IMPORT='true';
 process.env.ALIANZA_SUPABASE_URL=`http://127.0.0.1:${alianzaPort}`;
 process.env.ALIANZA_SUPABASE_SERVICE_ROLE_KEY='fixture-service-key';
-process.env.ALIANZA_MEMBERS_TABLE='members';
-process.env.ALIANZA_EMAIL_COLUMN='email';
-process.env.ALIANZA_ACTIVE_COLUMN='status';
-process.env.ALIANZA_ACTIVE_VALUE='active';
 
 await import('./migrate.js');
 const {app}=await import('../server/index.js');
@@ -71,7 +72,7 @@ class Client {
 
 const sha=(value:string)=>createHash('sha256').update(value).digest('hex');
 async function tokenFor(email:string,client=new Client()) {
-  activeMembers.add(email);await client.boot();
+  addAuthUser(email);await client.boot();
   const response=await client.call('/alianza-enroll',{email});assert.equal(response.status,200,JSON.stringify(response.data));
   const row=(await query<{data:string}>("SELECT TOP 1 data FROM OutboxMessages WHERE JSON_VALUE(data,'$.to')=@email ORDER BY createdAt DESC",{email}))[0];
   assert(row,`Missing queued email for ${email}`);
@@ -89,10 +90,21 @@ try {
     assert.equal((await query("SELECT COUNT(*) AS count FROM OutboxMessages WHERE JSON_VALUE(data,'$.to')='nonmember@example.test'"))[0].count,0);
   });
 
+  await test('Unconfirmed and banned Alianza Auth accounts cannot enroll or receive a link',async()=>{
+    addAuthUser('unconfirmed@example.test',{email_confirmed_at:null});
+    addAuthUser('banned@example.test',{banned_until:'2099-01-01T00:00:00Z'});
+    const client=new Client();await client.boot();
+    for(const email of ['unconfirmed@example.test','banned@example.test']) {
+      assert.equal((await client.call('/alianza-enroll',{email})).status,200);
+      assert.equal((await query('SELECT COUNT(*) AS count FROM Users WHERE email=@email',{email}))[0].count,0);
+      assert.equal((await query("SELECT COUNT(*) AS count FROM OutboxMessages WHERE JSON_VALUE(data,'$.to')=@email",{email}))[0].count,0);
+    }
+  });
+
   await test('Host accounts are rejected before membership lookup and standard password login still works',async()=>{
     const userId=randomUUID(),password='Admin-test-password-2026';
     await query("INSERT INTO Users(id,email,passwordHash,name,role,verified,status,source) VALUES(@id,'admin-alianza@example.test',@password,'Admin','host_admin',1,'active','local')",{id:userId,password:await bcrypt.hash(password,12)});
-    activeMembers.add('admin-alianza@example.test');const client=new Client();await client.boot();const before=membershipRequests;
+    addAuthUser('admin-alianza@example.test');const client=new Client();await client.boot();const before=membershipRequests;
     const denied=await client.call('/alianza-enroll',{email:'admin-alianza@example.test'});assert.equal(denied.status,403);assert.equal(denied.data.code,'admin_forbidden');assert.equal(membershipRequests,before);
     const login=await client.call('/auth/login',{email:'admin-alianza@example.test',password});assert.equal(login.status,200);assert(client.jar.get('sw_session'));
   });
@@ -100,7 +112,7 @@ try {
   await test('Other roles and disabled vendors are never mutated or reactivated',async()=>{
     for(const [email,role,status] of [['customer-alianza@example.test','customer','active'],['disabled-alianza@example.test','vendor','disabled']]){
       await query('INSERT INTO Users(id,email,passwordHash,name,role,verified,status,source) VALUES(@id,@email,@password,@email,@role,1,@status,\'local\')',{id:randomUUID(),email,password:await bcrypt.hash(randomBytes(16).toString('hex'),4),role,status});
-      activeMembers.add(email);const client=new Client();await client.boot();assert.equal((await client.call('/alianza-enroll',{email})).status,200);
+      addAuthUser(email);const client=new Client();await client.boot();assert.equal((await client.call('/alianza-enroll',{email})).status,200);
       const user=(await query('SELECT role,status,source FROM Users WHERE email=@email',{email}))[0];assert.deepEqual(user,{role,status,source:'local'});
       assert.equal((await query('SELECT COUNT(*) AS count FROM AlianzaMagicTokens t JOIN Users u ON u.id=t.userId WHERE u.email=@email',{email}))[0].count,0);
     }
@@ -164,6 +176,15 @@ try {
     await query("UPDATE Users SET role='host_admin' WHERE email='changed-role@example.test'");
     assert.equal((await changed.client.verify(changed.raw)).headers.get('location'),'/inventory?auth_error=expired');
     assert.equal((await query("SELECT COUNT(*) AS count FROM AlianzaVendorSessions s JOIN Users u ON u.id=s.userId WHERE u.email='changed-role@example.test'"))[0].count,0);
+  });
+
+  await test('Magic Link redemption rechecks whether the Alianza Auth account is still enabled',async()=>{
+    const email='banned-after-enrollment@example.test';
+    const {client,raw}=await tokenFor(email);
+    addAuthUser(email,{banned_until:'2099-01-01T00:00:00Z'});
+    const result=await client.verify(raw);
+    assert.equal(result.headers.get('location'),'/inventory?auth_error=expired');
+    assert.equal(client.jar.has('__Host-alianza_vendor_session'),false);
   });
 
   await test('Existing vendors are not duplicated and superseded outstanding links are invalidated',async()=>{

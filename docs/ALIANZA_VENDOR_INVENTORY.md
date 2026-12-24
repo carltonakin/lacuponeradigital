@@ -17,13 +17,13 @@ The standalone `/inventory` page uses a dedicated Alianza vendor identity bounda
 ## Configuration and deployment
 
 1. Apply local migration `012_alianza_vendor_inventory.sql` with `npm run db:migrate`. Do not run migrations against the Alianza project.
-2. Set `ALIANZA_SUPABASE_URL` and `ALIANZA_SUPABASE_SERVICE_ROLE_KEY` only in the Lacuponera Digital server environment.
-3. Verify the Alianza membership table and active-membership rule using authorized read-only access. Configure `ALIANZA_MEMBERS_TABLE`, `ALIANZA_EMAIL_COLUMN`, `ALIANZA_ACTIVE_COLUMN`, and `ALIANZA_ACTIVE_VALUE` when they differ from `members.email` and `status=active`.
+2. Set `ALIANZA_SUPABASE_URL` to the Alianza Supabase project URL. Set `ALIANZA_SUPABASE_SERVICE_ROLE_KEY` to its service-role or secret key in the Lacuponera Digital server environment.
+3. Alianza Auth accounts qualify when the email matches exactly after normalization, the role is `authenticated`, and the account has a confirmed email and is enabled. Anonymous accounts, deleted accounts, and accounts with an active ban are ineligible. Verify enrollment and redemption with an authorized Alianza test account before launch.
 4. Configure SMTP and run the existing worker so queued Magic Link messages are delivered. Production fails delivery closed when SMTP is absent.
 5. Set `PUBLIC_ORIGIN=https://lacuponeradigital.com` in production. The email link is derived from this server setting.
 6. Optionally set both Turnstile keys. If a Turnstile secret is set without a site key, the UI intentionally blocks enrollment.
 
-The Alianza helper constructs only `GET /rest/v1/...` requests, rejects wildcard email characters, uses a five-second timeout, follows no redirects, compares the returned email exactly after normalization, and never exposes the service key to the browser. A service-role key is privileged even though this application restricts its use to GET requests.
+The Alianza helper uses filtered `GET /auth/v1/admin/users` requests with one five-second timeout across up to four pages. It rejects wildcard email characters and redirects. The Auth Admin key is privileged and stays on the server. This lookup uses Supabase Auth directly, so the previous membership table settings are obsolete.
 
 ## Operations
 
