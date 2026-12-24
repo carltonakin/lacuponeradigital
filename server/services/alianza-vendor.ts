@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { query, transaction, type Db } from '../db.js';
 import { id, token, hash, assert, AppError } from '../util.js';
 import { AlianzaLookupUnavailable, isActiveAlianzaMember, normalizeAlianzaEmail, verifyTurnstile } from '../alianza.js';
+import { alianzaMailState, deliverAlianzaResendMail } from './alianza-mail.js';
 
 export const ALIANZA_GENERIC_RESPONSE='If this is an active Alianza email, a login link has been sent.';
 export const ALIANZA_VENDOR_COOKIE='__Host-alianza_vendor_session';
@@ -67,7 +68,7 @@ async function issueMagicLink(email: string) {
   const raw=token(),tokenHash=hash(raw),passwordHash=await bcrypt.hash(token(),12);
   return transaction(async tx=>{
     let user=(await query<any>('SELECT id,email,role,status FROM Users WITH(UPDLOCK,HOLDLOCK) WHERE email=@email',{email},tx))[0];
-    if (user && (user.role!=='vendor' || user.status!=='active')) return false;
+    if (user && (user.role!=='vendor' || user.status!=='active')) return undefined;
     if (!user) {
       const userId=id();
       await query(`
@@ -83,11 +84,12 @@ async function issueMagicLink(email: string) {
       VALUES(@tokenHash,@user,'vendor_login',DATEADD(minute,30,SYSUTCDATETIME()))
     `,{tokenHash,user:user.id},tx);
     const link=`${config.origin}/api/auth/verify?token=${raw}`;
-    await query("INSERT INTO OutboxMessages(id,type,source,data) VALUES(@id,'email',@source,@data)",{
-      id:id(),source:`alianza-login:${tokenHash}`,
+    const messageId=id(),state=alianzaMailState();
+    await query("INSERT INTO OutboxMessages(id,type,source,data,state) VALUES(@id,'email',@source,@data,@state)",{
+      id:messageId,source:`alianza-login:${tokenHash}`,state,
       data:{to:email,subject:'Your Lacuponera Digital inventory login link',text:`Open your secure inventory login link: ${link}\n\nThis link expires in 30 minutes and can be used once.`}
     },tx);
-    return true;
+    return state==='resend_pending' ? messageId : undefined;
   });
 }
 
@@ -138,8 +140,11 @@ alianzaVendor.post('/alianza-enroll',async(req,res)=>{
     if (!membershipFailure(error)) throw error;
     return res.json({message:ALIANZA_GENERIC_RESPONSE});
   }
-  if (member) await issueMagicLink(email);
+  const messageId=member ? await issueMagicLink(email) : undefined;
   res.json({message:ALIANZA_GENERIC_RESPONSE});
+  if (messageId) {
+    void deliverAlianzaResendMail(messageId).catch(()=>console.warn('Alianza Magic Link outbox send deferred.'));
+  }
 });
 
 alianzaVendor.get('/auth/verify',async(req,res)=>{

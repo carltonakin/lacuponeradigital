@@ -19,7 +19,7 @@ The standalone `/inventory` page uses a dedicated Alianza vendor identity bounda
 1. Apply local migration `012_alianza_vendor_inventory.sql` with `npm run db:migrate`. Do not run migrations against the Alianza project.
 2. Set `ALIANZA_SUPABASE_URL` to the Alianza Supabase project URL. Set `ALIANZA_SUPABASE_SERVICE_ROLE_KEY` to its service-role or secret key in the Lacuponera Digital server environment.
 3. Alianza Auth accounts qualify when the email matches exactly after normalization, the role is `authenticated`, and the account has a confirmed email and is enabled. Anonymous accounts, deleted accounts, and accounts with an active ban are ineligible. Verify enrollment and redemption with an authorized Alianza test account before launch.
-4. Configure SMTP and run the existing worker so queued Magic Link messages are delivered. Production fails delivery closed when SMTP is absent.
+4. For Resend, set `SMTP_HOST=smtp.resend.com`, `SMTP_PASSWORD` to the sending key, and `SMTP_FROM` to a verified sender in the web app environment. The web app sends Magic Links through the Resend HTTPS API with these settings. With another SMTP host, the existing worker handles Magic Link delivery.
 5. Set `PUBLIC_ORIGIN=https://lacuponeradigital.com` in production. The email link is derived from this server setting.
 6. Optionally set both Turnstile keys. If a Turnstile secret is set without a site key, the UI intentionally blocks enrollment.
 
@@ -27,4 +27,6 @@ The Alianza helper uses filtered `GET /auth/v1/admin/users` requests with one fi
 
 ## Operations
 
-The existing worker removes expired/revoked Alianza tokens, sessions, and old rate-limit rows. Magic Link tokens and session IDs are stored only as SHA-256 hashes in their authentication tables. Inventory responses are marked `no-store`; all cookie-authenticated mutations retain the existing same-origin and CSRF checks.
+The web app attempts direct Resend delivery after the enrollment transaction commits and retries transient failures while the app is running. Each queued email uses a stable Resend idempotency key. A `sent` state with a Resend email ID means Resend accepted the message. The Resend dashboard shows its delivery status. Expired, redeemed, or superseded links are skipped, and finished direct jobs discard the link body from the queue. The regular worker handles other transactional emails and background jobs.
+
+The worker removes expired or revoked Alianza tokens, sessions, and old rate-limit rows. Magic Link tokens and session IDs are stored as SHA-256 hashes in their authentication tables. Inventory responses are marked `no-store`. Cookie-authenticated mutations retain the existing same-origin and CSRF checks.

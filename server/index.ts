@@ -26,6 +26,7 @@ import { demoCheckoutAvailable,provider,providerInfo } from './payments/provider
 import { requestReturn,prepareRefund,processRefund } from './services/returns.js';
 import {normalizeHomepageBannerSettings} from './homepage-banner.js';
 import {alianzaVendor} from './services/alianza-vendor.js';
+import {startAlianzaResendMail} from './services/alianza-mail.js';
 export const app=express();app.disable('x-powered-by');
 app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'",'https://challenges.cloudflare.com'],styleSrc:["'self'","'unsafe-inline'"],imgSrc:["'self'",'https://images.unsplash.com','https://images.pexels.com','data:'],connectSrc:["'self'",'https://challenges.cloudflare.com'],frameSrc:['https://challenges.cloudflare.com'],fontSrc:["'self'"],formAction:["'self'"],upgradeInsecureRequests:config.production?[]:null}},referrerPolicy:{policy:'no-referrer'}}));
 app.get('/api/internal/tls/allow',async(req,res)=>{assert(['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress||''),'Local edge access only.',403);const domain=(await query("SELECT id FROM StoreDomains WHERE hostname=@host AND state IN ('verified_pending_tls','active','needs_attention') AND verifiedAt IS NOT NULL",{host:String(req.query.domain||'').toLowerCase()}))[0];assert(domain,'Domain is not approved for certificate provisioning.',403);res.sendStatus(200);});
@@ -135,4 +136,7 @@ app.use('/api',(_req,res)=>res.status(404).json({error:'Endpoint not found.'}));
 app.get('/',storefrontHtml);app.get('/product/:id',storefrontHtml);app.get('/store/:slug',storefrontHtml);
 app.use(express.static(path.resolve('dist'),{index:false}));app.get('/{*path}',storefrontHtml);
 app.use((error:any,req:express.Request,res:express.Response,_next:express.NextFunction)=>{if(res.headersSent)return _next(error);if(error.name==='MulterError')return res.status(400).json({error:req.path.endsWith('/vendor/digital-assets')?'Upload one PDF or ZIP up to 20 MB.':req.path.includes('listing-media')||req.path.includes('website/media')?'Upload one file within the configured media limit.':'Upload one image up to 6 MB.'});if(error instanceof z.ZodError)return res.status(400).json({error:error.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; '),fields:error.issues});if(error instanceof AppError)return res.status(error.status).json({error:error.message,code:error.code});if([2601,2627].includes(error.number))return res.status(409).json({error:'That record already exists. Reload to see the latest state.'});console.error('Request failed:',error.code||error.name,error.message?.slice(0,400));res.status(500).json({error:'Something went wrong. Your data has been preserved; please try again.'});});
-if(process.env.LACUPONERA_DIGITAL_TEST_IMPORT!=='true')app.listen(config.port,config.host,()=>console.log(`Lacuponera Digital API: http://${config.host}:${config.port} (${config.production?'production':'development'})`));
+if(process.env.LACUPONERA_DIGITAL_TEST_IMPORT!=='true')app.listen(config.port,config.host,()=>{
+  console.log(`Lacuponera Digital API: http://${config.host}:${config.port} (${config.production?'production':'development'})`);
+  startAlianzaResendMail();
+});

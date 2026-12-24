@@ -31,6 +31,7 @@ process.env.NODE_ENV='test';
 process.env.DEMO_AUTH_ENABLED='false';
 process.env.MOCK_PAYMENTS_ENABLED='false';
 process.env.LACUPONERA_DIGITAL_TEST_IMPORT='true';
+process.env.SMTP_HOST='';
 process.env.ALIANZA_SUPABASE_URL=`http://127.0.0.1:${alianzaPort}`;
 process.env.ALIANZA_SUPABASE_SERVICE_ROLE_KEY='fixture-service-key';
 
@@ -204,6 +205,83 @@ try {
   await test('Session expiry and role revocation are enforced on every protected request',async()=>{
     await query("UPDATE AlianzaVendorSessions SET expiresAt=DATEADD(second,-1,SYSUTCDATETIME()) WHERE userId=@user AND revokedAt IS NULL",{user:(await query("SELECT id FROM Users WHERE email='vendor-two@example.test'"))[0].id});
     assert.equal((await other.call('/inventory')).status,401);
+  });
+
+  await test('The API sends fresh Magic Links through Resend, retries once per outbox ID, and skips expired mail',async()=>{
+    const {drainAlianzaResendMail,deliverAlianzaResendMail}=await import('../server/services/alianza-mail.js');
+    const originalFetch=globalThis.fetch;
+    const smtpFixture={SMTP_HOST:'smtp.resend.com',SMTP_PASSWORD:'fixture-resend-key',SMTP_FROM:'Inventory Fixture <sender@example.test>'};
+    const previous=Object.fromEntries(Object.keys(smtpFixture).map(name=>[name,process.env[name]]));
+    Object.assign(process.env,smtpFixture);
+    const acceptedEmail='direct-accepted@example.test',retryEmail='direct-retry@example.test',providerId=randomUUID();
+    const calls:{to:string;key:string|null}[]=[];
+    const expiredId=randomUUID();
+    globalThis.fetch=async(input,init)=>{
+      const url=new URL(input instanceof Request?input.url:String(input));
+      if (url.href!=='https://api.resend.com/emails') return originalFetch(input,init);
+      const headers=new Headers(init?.headers);
+      assert.equal(init?.method,'POST');
+      assert.equal(init?.redirect,'error');
+      assert.equal(headers.get('authorization'),'Bearer fixture-resend-key');
+      const mail=JSON.parse(String(init?.body));
+      assert.equal(mail.from,smtpFixture.SMTP_FROM);
+      assert([acceptedEmail,retryEmail].includes(mail.to));
+      assert.match(mail.text,/\/api\/auth\/verify\?token=[A-Za-z0-9_-]{43}/);
+      const firstForRecipient=!calls.some(call=>call.to===mail.to);
+      calls.push({to:mail.to,key:headers.get('idempotency-key')});
+      if (mail.to===retryEmail && firstForRecipient) return Response.json({name:'fixture'}, {status:503});
+      return Response.json({id:providerId});
+    };
+    async function waitForMail(email:string,state:string) {
+      for(let attempt=0;attempt<50;attempt++) {
+        const [message]=await query(`
+          SELECT TOP(1) id,state,attempts,lastError,data FROM OutboxMessages
+          WHERE source LIKE 'alianza-login:%' AND JSON_VALUE(data,'$.to')=@email
+          ORDER BY createdAt DESC
+        `,{email});
+        if (message?.state===state && message.attempts>0) return message;
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      throw new Error(`Magic Link fixture did not reach ${state}.`);
+    }
+    try {
+      await query("INSERT INTO OutboxMessages(id,type,source,data) VALUES(@id,'email',@source,@data)",{
+        id:expiredId,source:`alianza-login:${sha('already-expired-fixture')}`,
+        data:{to:'expired@example.test',subject:'Expired fixture',text:'Remove this expired body'}
+      });
+      const client=new Client();await client.boot();
+      for(const email of [acceptedEmail,retryEmail]) {
+        addAuthUser(email);
+        const response=await client.call('/alianza-enroll',{email});
+        assert.equal(response.status,200);
+        assert.equal(response.data.message,'If this is an active Alianza email, a login link has been sent.');
+      }
+      const accepted=await waitForMail(acceptedEmail,'sent');
+      assert.equal(accepted.attempts,1);
+      assert.equal(JSON.parse(accepted.data).resendEmailId,providerId);
+      assert.equal(JSON.parse(accepted.data).text,undefined);
+
+      const retry=await waitForMail(retryEmail,'resend_pending');
+      assert.equal(retry.lastError,'Resend http_503');
+      await query('UPDATE OutboxMessages SET nextAttemptAt=SYSUTCDATETIME() WHERE id=@id',{id:retry.id});
+      await Promise.all([drainAlianzaResendMail(),deliverAlianzaResendMail(retry.id)]);
+      const sent=await waitForMail(retryEmail,'sent');
+      assert.equal(sent.attempts,2);
+      assert.equal(sent.lastError,null);
+      const expectedKey=`alianza-magic-link/${retry.id}`;
+      assert.deepEqual(calls.filter(call=>call.to===retryEmail).map(call=>call.key),[expectedKey,expectedKey]);
+      assert.equal(calls.filter(call=>call.to===acceptedEmail).length,1);
+
+      const [expired]=await query('SELECT state,data FROM OutboxMessages WHERE id=@id',{id:expiredId});
+      assert.equal(expired.state,'expired');
+      assert.equal(JSON.parse(expired.data).text,undefined);
+    } finally {
+      globalThis.fetch=originalFetch;
+      for(const [name,value] of Object.entries(previous)) {
+        if (value===undefined) delete process.env[name];
+        else process.env[name]=value;
+      }
+    }
   });
 } catch {process.exitCode=1;}
 finally {

@@ -14,6 +14,7 @@ import { id,token,hash } from './util.js';
 import nodemailer from 'nodemailer';
 import { mkdir,writeFile } from 'node:fs/promises';
 import {cleanupAlianzaVendorAuth} from './services/alianza-vendor.js';
+import {expireUndeliverableAlianzaMail} from './services/alianza-mail.js';
 async function processEvent(e:any){const event=parse(e.data);let data=event.data;
  if((e.provider==='stripe'&&event.type.startsWith('charge.dispute.'))||(e.provider==='paypal'&&event.type.startsWith('CUSTOMER.DISPUTE.'))){await reconcileDispute(e.provider,data.id||data.dispute_id);return;}
  if(e.provider==='stripe'&&event.type==='account.updated')data=await stripeClient().accounts.retrieve(data.id);
@@ -50,6 +51,7 @@ async function runTick(){
  for (const order of expired) await releaseOrder(order.id);
  await processTransfers();
  const refunds=await query("SELECT id FROM Refunds WHERE state IN ('pending','provider_succeeded') AND nextAttemptAt<=SYSUTCDATETIME() AND attempts<8");for(const r of refunds){try{await processRefund(r.id);}catch{/* retry without rewriting historical ledger */}}
+ await expireUndeliverableAlianzaMail();
  const messages=await query("UPDATE TOP(20) OutboxMessages WITH(READPAST,UPDLOCK) SET state='processing',lockedAt=SYSUTCDATETIME(),attempts=attempts+1 OUTPUT inserted.* WHERE (state='pending' OR (state='processing' AND lockedAt<DATEADD(minute,-10,SYSUTCDATETIME()))) AND nextAttemptAt<=SYSUTCDATETIME() AND attempts<8");
  for(const m of messages){try{await deliver(m);await query('UPDATE OutboxMessages SET state=@state WHERE id=@id',{id:m.id,state:!process.env.SMTP_HOST&&!config.production?'local_preview':'sent'});}catch{await query("UPDATE OutboxMessages SET state='pending',nextAttemptAt=DATEADD(minute,@delay,SYSUTCDATETIME()),lastError='Delivery failed; check service configuration' WHERE id=@id",{id:m.id,delay:Math.min(60,2**m.attempts)});}}
 }
