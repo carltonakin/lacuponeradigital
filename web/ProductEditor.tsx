@@ -87,7 +87,16 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
       const variants = draft.variants.map((variant: any) => ({
         ...variant, regularPrice: variant.regularPrice || undefined, image: variant.image || undefined
       }));
-      const payload = {...draft, ...(product.legacyItemId ? {legacyItemId:product.legacyItemId} : {}), media, images: undefined, image: undefined, itemType: type, data: {...draft.data, ...(type === 'rental' ? {rental} : {}), translations: {es: {...spanishCopy, variantLabels: Object.fromEntries(variants.flatMap((variant:any) => (variant.labelEs ?? spanishCopy.variantLabels?.[variant.sku])?.trim() ? [[variant.sku.trim(), (variant.labelEs ?? spanishCopy.variantLabels[variant.sku]).trim()]] : []))}}}, variants};
+      const data = {...draft.data, ...(type === 'rental' ? {rental} : {})};
+      if (!inventory || draft.data.translations?.es) {
+        const variantLabels = Object.fromEntries(variants.flatMap((variant:any) => {
+          const label = (variant.labelEs ?? spanishCopy.variantLabels?.[variant.sku])?.trim();
+          return label ? [[variant.sku.trim(), label]] : [];
+        }));
+        data.translations = {...data.translations, es:{...spanishCopy, variantLabels}};
+      }
+      const payload = {...draft, ...(product.legacyItemId ? {legacyItemId:product.legacyItemId} : {}),
+        media, images:undefined, image:undefined, itemType:type, data, variants};
       const path = inventory ? '/inventory/listings' : '/vendor/products';
       await request(`${path}${product.id ? `/${product.id}` : ''}`, payload, product.id ? 'PUT' : 'POST');
       if (key) {
@@ -100,13 +109,17 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
     finally {setBusy(false);}
   }
 
-  return <div className="modal-backdrop" onClick={e => {if (e.target === e.currentTarget && !busy && !galleryBusy) onClose();}}>
-    <section className="modal product-editor" role="dialog" aria-modal="true" aria-labelledby="product-editor-title">
+  return <div className={inventory ? "modal-backdrop inventory-editor-backdrop" : "modal-backdrop"}
+    onClick={e => {if (e.target === e.currentTarget && !busy && !galleryBusy) onClose();}}>
+    <section className={inventory ? "modal product-editor inventory-editor" : "modal product-editor"}
+      role="dialog" aria-modal="true" aria-labelledby="product-editor-title">
       <div className="modal-heading"><h2 id="product-editor-title">{product.id ? t("Edit listing") : t("Add a listing")}</h2>
         <button aria-label={t("Close listing editor")} onClick={onClose} disabled={busy || galleryBusy}><X/></button></div>
       {!inventory && <div className="draft-note"><CheckCircle2 size={14}/> {sync.message}</div>}
-      <ErrorBox error={error}/>
-      <form onSubmit={submit}><fieldset className="listing-fields" disabled={busy}>
+      <form onSubmit={submit} className="listing-form">
+        {error&&<div className="listing-form-feedback" role="presentation"><ErrorBox error={error}/></div>}
+        <div className="listing-form-body">
+          <fieldset className="listing-fields" disabled={busy}>
         <div className="editor-grid">
           <div>
             <label className="field"><span>{t("Listing type")}</span><select value={type} onChange={e => update('itemType', e.target.value)}>
@@ -114,9 +127,11 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
             </select></label>
             <Field label={t("Listing name")} value={draft.name} onChange={(e: any) => update('name', e.target.value)} required minLength={2} maxLength={180}/>
             <label className="field"><span>{t("Description")}</span><textarea value={draft.description} onChange={e => update('description', e.target.value)} rows={5} required/></label>
-            <Field label={t('Spanish name')} lang="es" maxLength={180} value={spanishCopy.name || ''} onChange={(e:any) => update('data', {...draft.data, translations: {es: {...spanishCopy, name: e.target.value}}})}/>
-            <label className="field"><span>{t('Spanish description')}</span><textarea lang="es" rows={3} maxLength={10000} value={spanishCopy.description || ''}
-              onChange={e => update('data', {...draft.data, translations: {es: {...spanishCopy, description: e.target.value}}})}/></label>
+            {!inventory&&<>
+              <Field label={t('Spanish name')} lang="es" maxLength={180} value={spanishCopy.name || ''} onChange={(e:any) => update('data', {...draft.data, translations: {es: {...spanishCopy, name: e.target.value}}})}/>
+              <label className="field"><span>{t('Spanish description')}</span><textarea lang="es" rows={3} maxLength={10000} value={spanishCopy.description || ''}
+                onChange={e => update('data', {...draft.data, translations: {es: {...spanishCopy, description: e.target.value}}})}/></label>
+            </>}
             {type === 'service' && <p className="small muted">{t("Describe what is included and how you will contact buyers to arrange the service.")}</p>}
             {type === 'rental' && <div className="rental-choices">
               <label className="field"><span>{t("Charge per")}</span><select value={rental.unit} onChange={e =>
@@ -139,7 +154,8 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
             <label className="field"><span>{type === 'physical' ? t("Return policy") : t("Refund policy")}</span><textarea value={draft.data.returnPolicy || ''} onChange={e => update('data', {...draft.data, returnPolicy: e.target.value})}/></label>
           </div>
           <div>
-            <ListingMediaEditor items={media} uploadPath={inventory ? '/inventory/listing-media' : undefined} csrfToken={inventory?.csrf} onBusy={setGalleryBusy} onChange={(next, replaced) => setDraft((current: any) => ({
+            <ListingMediaEditor items={media} uploadPath={inventory ? '/inventory/listing-media' : undefined} csrfToken={inventory?.csrf}
+              showTranslations={!inventory} onBusy={setGalleryBusy} onChange={(next, replaced) => setDraft((current: any) => ({
               ...current, media: next,
               variants: replaced ? current.variants.map((variant: any) => variant.image === replaced.from ? {...variant, image: replaced.to} : variant) : current.variants
             }))}/>
@@ -154,6 +170,7 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
             {[['label', 'Variant name'], ['sku', 'SKU'], ['price', type === 'rental' ? t('Price per {0}',rentalUnit(rental.unit)) : 'Selling price'], ['regularPrice', 'Regular price'],
               ...(type === 'digital' ? [] : [['stock', type === 'service' ? 'Available bookings' : type === 'rental' ? 'Rental units' : 'Stock']])].map(([field, label]) =>
               <Field key={field} label={t(label)} type={field === 'stock' ? 'number' : 'text'} min={field === 'stock' ? 0 : undefined}
+                inputMode={field === 'price' || field === 'regularPrice' ? 'decimal' : undefined}
                 required={field !== 'regularPrice'} value={variant[field] ?? ''} onChange={(e: any) => updateVariant(index, {
                   [field]: field === 'stock' ? Number(e.target.value) : e.target.value
                 })}/>)}
@@ -170,17 +187,19 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
             </label>}
           </div>
 
-          <Field label={t('Spanish option name')} lang="es" maxLength={120} value={variant.labelEs ?? spanishCopy.variantLabels?.[variant.sku] ?? ''}
-            onChange={(e:any) => updateVariant(index, {labelEs:e.target.value})}/>
+          {!inventory&&<Field label={t('Spanish option name')} lang="es" maxLength={120} value={variant.labelEs ?? spanishCopy.variantLabels?.[variant.sku] ?? ''}
+            onChange={(e:any) => updateVariant(index, {labelEs:e.target.value})}/>}
           {draft.variants.length > 1 && <button type="button" className="text-link" onClick={() => removeVariant(index)}>{t("Remove variant")}</button>}
         </div>)}
         <button type="button" className="text-link" disabled={draft.variants.length >= 100} onClick={() => update('variants', [...draft.variants, {
           sku: '', label: '', price: firstPrice || '', stock: 0
         }])}><Plus size={15}/> {t("Add variant")}</button>
         {estimate && <p className="test-note">{t("Estimated earnings for the first variant before processing fees:")} {money(estimate.earnings, estimate.currency)}.</p>}
-        <div className="modal-footer"><button type="button" className="btn secondary" onClick={onClose}>{t("Close")}</button>
-          <button className="btn" disabled={galleryBusy}><Save size={16}/>{busy ? t("Working…") : t(inventory ? "Submit for review" : "Save listing")}</button></div>
-      </fieldset></form>
+          </fieldset>
+        </div>
+        <div className="modal-footer"><button type="button" className="btn secondary" disabled={busy || galleryBusy} onClick={onClose}>{t("Close")}</button>
+          <button type="submit" className="btn" disabled={busy || galleryBusy}><Save size={16}/>{busy ? t("Working…") : t(inventory ? "Submit for review" : "Save listing")}</button></div>
+      </form>
     </section>
   </div>;
 }

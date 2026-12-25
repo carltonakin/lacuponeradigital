@@ -34,10 +34,10 @@ export function uploadGalleryFile(path: string, file: File, progress: (value: nu
   });
 }
 
-export function ListingMediaEditor({items, onChange, onBusy, uploadPath='/vendor/listing-media', csrfToken}: {
+export function ListingMediaEditor({items, onChange, onBusy, uploadPath='/vendor/listing-media', csrfToken, showTranslations=true}: {
   items: GalleryMedia[]; onChange: (items: GalleryMedia[], replaced?: {from: string; to: string}) => void;
   onBusy: (busy: boolean) => void;
-  uploadPath?:string;csrfToken?:string;
+  uploadPath?:string;csrfToken?:string;showTranslations?:boolean;
 }) {
   const [tasks, setTasks] = useState<UploadTask[]>([]);
   const [message, setMessage] = useState('');
@@ -46,6 +46,7 @@ export function ListingMediaEditor({items, onChange, onBusy, uploadPath='/vendor
   const current = useRef(items);
   current.current = items;
   const limits = websiteMediaLimits();
+  const editLocales = showTranslations ? locales : [locales[0]];
   function update(items: GalleryMedia[], replaced?: {from: string; to: string}) {
     current.current = orderedGallery(items);
     onChange(current.current, replaced);
@@ -136,9 +137,9 @@ export function ListingMediaEditor({items, onChange, onBusy, uploadPath='/vendor
             onChange={event => {queue(Array.from(event.target.files || []), item.id); event.target.value = '';}}/></label>
           {item.mediaType === 'video' && <label className="field"><span>{t('Video poster')}</span><input type="file" disabled={busy} accept={imageAccept}
             onChange={event => {queue(Array.from(event.target.files || []), undefined, item.id); event.target.value = '';}}/></label>}
-          {locales.map(locale => <div className="field-pair" key={locale}>
+          {editLocales.map(locale => <div className="field-pair" key={locale}>
             {(['altText', 'caption'] as const).map(field => <label className="field" key={field}>
-              <span>{t(field === 'altText' ? 'Alternative text' : 'Caption')} ({locale.toUpperCase()})</span>
+              <span>{t(field === 'altText' ? 'Alternative text' : 'Caption')}{showTranslations && ` (${locale.toUpperCase()})`}</span>
               <input lang={locale} value={item[field][locale] || ''} maxLength={field === 'altText' ? 300 : 500}
                 onChange={event => update(items.map(other => other.id === item.id
                   ? {...other, [field]: {...item[field], [locale]: event.target.value}} : other))}/>
