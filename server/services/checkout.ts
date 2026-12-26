@@ -25,7 +25,7 @@ export async function quote(cartId:string,input:QuoteInput,target?:Db,demo=false
  assert(items.length,'Your bag is empty.');assert(items.length<=100,'Too many items in one checkout.');
  const currencies=new Set(items.map(i=>i.currency));assert(currencies.size===1,'These items use different currencies. Please check out one currency at a time.');const currency=items[0].currency;
  for(const item of items) {
-   assert(item.status==='published' && item.vendorStatus==='approved' && (item.paymentEligible||demo) && !parse(item.productData).catalogPreview,
+   assert(item.status==='published' && item.vendorStatus==='approved' && (demo || (item.paymentEligible && !parse(item.productData).catalogPreview)),
      `${item.name} is not currently available to buy.`);
    if (item.itemType === 'rental') {
      const period = rentalWindow(parse(item.productData).rental, item.rental);

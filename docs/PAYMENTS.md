@@ -24,6 +24,8 @@ Enter the actual stock or booking capacity for each variant. For a digital produ
 
 Customers can add available items from approved stores while payment onboarding is pending. To accept payment, verify that a supported provider is available in **Host workspace > Payments** and that the store shows charges and payouts enabled in **Vendor workspace > Payments**. Run `npm run test:integration` against local SQL Server after changes to cart or checkout rules.
 
+While **Demo checkout** is active, use **Try demo checkout** on a stocked catalog sample to test the simulated payment. Only the simulation accepts catalog samples. Simulating a payment leaves stock, orders, and seller notifications untouched.
+
 ### Deployment and credential storage
 
 Before deploying this version, run the migration command against the intended database. Migration 006 adds PaymentConfiguration and VendorPaymentPreferences without changing order or ledger history. Every new local or hosted installation must apply all migrations before the API starts.

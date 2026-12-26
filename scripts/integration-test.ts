@@ -359,6 +359,43 @@ try{
    }
    assert.equal((await c.boot()).demoCheckout,false);
  });
+ await test('Stocked catalog samples can be tried only in demo checkout',async()=>{
+   const client=new Client();await client.boot();
+   const variantId=first.variants[0].id;
+   const sample={variantId,quantity:1};
+   const demoControl='/admin/providers/demo';
+   const [original]=await query('SELECT data FROM Products WHERE id=@id',{id:first.id});
+   const state=async()=>(await query(`
+     SELECT stock,reserved,(SELECT COUNT(*) FROM Orders) AS orders,
+       (SELECT COUNT(*) FROM OutboxMessages) AS messages
+     FROM ProductVariants WHERE id=@id
+   `,{id:variantId}))[0];
+   await query("UPDATE Products SET data=JSON_MODIFY(data,'$.catalogPreview',CAST(1 AS bit)) WHERE id=@id",{id:first.id});
+   try {
+     assert.equal((await client.call('/cart/items',sample)).status,404);
+     assert.equal((await admin.call(demoControl,{enabled:true,currencies:[]})).status,200);
+     assert.equal((await client.call('/cart/items',sample)).status,200);
+     assert.equal((await client.call('/checkout/quote',{variantId})).status,400);
+     const before=await state();
+     const simulation=await client.call('/checkout/demo',{variantId});
+     assert.equal(simulation.status,200,JSON.stringify(simulation.data));
+     assert.equal(simulation.data.demo,true);
+     assert.equal(simulation.data.orderId,undefined);
+     assert.deepEqual(await state(),before);
+
+     assert.equal((await admin.call(demoControl,{enabled:false,currencies:[]})).status,200);
+     assert.equal((await client.call('/cart/items',sample)).status,404);
+     assert.equal((await client.call('/checkout/demo',{variantId})).status,403);
+     const paid=await client.call('/checkout',{variantId,address,provider:'mock',accessToken:access},'POST',{'Idempotency-Key':randomUUID()});
+     assert.equal(paid.status,400,JSON.stringify(paid.data));
+     assert.match(paid.data.error,/not currently available to buy/);
+     assert.deepEqual(await state(),before);
+     assert.deepEqual((await client.call('/cart/items',{variantId,quantity:0})).data.items,[]);
+   } finally {
+     await admin.call(demoControl,{enabled:false,currencies:[]});
+     await query('UPDATE Products SET data=@data WHERE id=@id',{id:first.id,data:original.data});
+   }
+ });
  await test('Mixed galleries enforce ownership, preserve media after a failed upload, and promote the next cover', ()=>testMixedGallery(base,vendor,otherVendor,guest,first));
  await test('Repeating the gallery migration preserves website revisions and existing image order', ()=>testRepeatGalleryMigration(guest,first));
  await test('Suspended sellers cannot accept new sales',async()=>{const c=new Client();await c.boot();const r=await admin.call(`/admin/vendors/${first.vendorId}/review`,{status:'suspended',feedback:'Test suspension',trusted:true});assert.equal(r.status,200);assert.equal((await c.call('/cart/items',{variantId:first.variants[0].id,quantity:1})).status,404);});
