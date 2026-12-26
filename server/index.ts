@@ -105,9 +105,18 @@ app.post('/api/checkout/quote',async(req,res)=>res.json(await quote(await getCar
 app.post('/api/checkout/demo',async(req,res)=>{
   assert(!req.tenant,'Continue to secure Lacuponera Digital checkout using cart handoff.');
   assert(demoCheckoutAvailable(),'Demo checkout is not available.',403);
-  const input=z.object({variantId:z.uuid().optional()}).strict().parse(req.body);
+  const input=quoteInput.strict().parse(req.body);
   const demo=await quote(await getCart(req,res),input,undefined,true);
-  res.set('Cache-Control','no-store').json({demo:true,total:demo.total,currency:demo.currency});
+  const {currency,requiresShipping,subtotal,discount,shipping,tax,total,coupon,taxConfigured}=demo;
+  const groups=demo.groups.map(({vendorId,vendorName,method,methods,lines})=>({
+    vendorId,vendorName,method,methods,
+    lines:lines.map(({variantId,image,name,sku,label,translations,itemType,quantity,subtotal})=>({
+      variantId,image,name,sku,label,translations,itemType,quantity,subtotal
+    }))
+  }));
+  res.set('Cache-Control','no-store').json({
+    demo:true,currency,requiresShipping,subtotal,discount,shipping,tax,total,coupon,taxConfigured,groups
+  });
 });
 app.post('/api/checkout',async(req,res)=>{assert(!req.tenant,'Continue to secure Lacuponera Digital checkout using cart handoff.');assert(!demoCheckoutAvailable(),'Use demo checkout until live payments are available.',403);const p=quoteInput.extend({address,provider:z.enum(['stripe','paypal','mock']),accessToken:z.string().min(40).max(100),referral:z.string().max(50).optional()}).parse(req.body);const key=z.string().min(20).max(100).parse(req.get('idempotency-key'));res.json(await createCheckout(await getCart(req,res),req.user?.id||null,p,key));});
 app.get('/api/orders/:id',async(req,res)=>res.json(await orderDetails(await requireOrderAccess(String(req.params.id),req.get('x-order-access'),req.user?.id))));

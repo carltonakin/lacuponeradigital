@@ -345,12 +345,16 @@ try{
      assert.equal((await c.call('/cart/items',cartItem)).status,200);
      assert.equal((await c.call('/checkout/quote',{variantId})).status,400);
      assert.equal((await c.call('/checkout',{provider:'mock',variantId,address})).status,403);
-     assert.equal((await c.call('/checkout/demo',{variantId,address})).status,400);
+     assert.equal((await c.call('/checkout/demo',{variantId,address,provider:'mock'})).status,400);
+     assert.equal((await c.call('/checkout/demo',{variantId,address:{name:address.name,email:address.email}})).status,400);
      const before=await state();
-     const demo=await c.call('/checkout/demo',{variantId});
+     const demo=await c.call('/checkout/demo',{variantId,address});
      assert.equal(demo.status,200,JSON.stringify(demo.data));
      assert.equal(demo.data.demo,true);
      assert.equal(demo.data.orderId,undefined);
+     assert.equal(demo.data.address,undefined);
+     assert.equal(demo.data.groups[0].vendorId,first.vendorId);
+     assert.equal(demo.data.groups[0].commission,undefined);
      assert.deepEqual(await state(),before);
      assert.deepEqual((await c.call('/cart')).data.items.map((line:any)=>line.variantId),[variantId]);
    } finally {
@@ -387,11 +391,23 @@ try{
      const added=await client.call('/cart/items',{variantId:otherVariantId,quantity:1});
      assert.equal(added.status,200,JSON.stringify(added.data));
      assert.deepEqual(new Set(added.data.items.map((item:any)=>item.variantId)),new Set([variantId,otherVariantId]));
-     const fullCart=await client.call('/checkout/demo',{});
+     const coupon='WELCOME10';
+     const couponUses=async()=>(await query('SELECT used FROM Coupons WHERE code=@coupon',{coupon}))[0].used;
+     const usesBefore=await couponUses();
+     const fullCart=await client.call('/checkout/demo',{
+       address,coupon,shipping:{[first.vendorId]:'express',[second.vendorId]:'standard'}
+     });
      assert.equal(fullCart.status,200,JSON.stringify(fullCart.data));
      assert.equal(fullCart.data.demo,true);
      assert.equal(fullCart.data.currency,simulation.data.currency);
      assert(Number(fullCart.data.total)>Number(simulation.data.total));
+     assert.equal(fullCart.data.groups.length,2);
+     assert.equal(fullCart.data.groups.find((group:any)=>group.vendorId===first.vendorId).method,'express');
+     assert.equal(fullCart.data.groups.find((group:any)=>group.vendorId===second.vendorId).method,'standard');
+     assert.equal(fullCart.data.coupon,coupon);
+     assert(minor(fullCart.data.discount)>0n);
+     assert.equal(minor(fullCart.data.total),minor(fullCart.data.subtotal)-minor(fullCart.data.discount)+minor(fullCart.data.shipping)+minor(fullCart.data.tax));
+     assert.equal(await couponUses(),usesBefore);
      assert.equal(fullCart.data.orderId,undefined);
      assert.deepEqual(await state(),before);
 

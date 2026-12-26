@@ -419,52 +419,177 @@ function Cart(){const s=useShop(),[error,setError]=useState('');if(!s.cart.lengt
  }
  return <div className="container page" {...websiteSection("Cart-page-2")}><div className="breadcrumb" {...websiteElement("Cart-div-breadcrumb", undefined, "Cart-breadcrumb")}><Link to={websiteLink("Cart-Link", "/shop")} {...websiteElement("Cart-Link")}>{websiteText("Cart-Link", "text", "Keep discovering")}</Link><ChevronRight size={13}/>{websiteText("Cart-div-breadcrumb", "text", "Your bag")}</div><div className="page-heading" {...websiteSection("Cart-page-heading")}><div><span className="eyebrow muted" {...websiteElement("Cart-span-eyebrow")}>{websiteText("Cart-span-eyebrow", "text", "A FEW GOOD CHOICES")}</span><h1 {...websiteElement("Cart-h1")}>{websiteText("Cart-h1", "text", "Your shopping bag.")}</h1></div><span {...websiteElement("Cart-span")}>{s.cart.reduce((n:number,i:any)=>n+i.quantity,0)} {websiteText("Cart-span", "text", "items")}</span></div><ErrorBox error={error}/><div className="checkout-layout" {...websiteSection("Cart-checkout-layout")}><div>{[...new Set(s.cart.map((i:any)=>i.vendorId))].map((vendorId:any)=>{const items=s.cart.filter((i:any)=>i.vendorId===vendorId);return <section className="panel cart-store" key={vendorId} {...websiteSection("Cart-section")}><h3><Store size={18}/><Link to={`/store/${items[0].slug}`}>{items[0].vendorName}</Link>{items.some((item:any)=>item.itemType==='physical')&&<span {...websiteElement("Cart-span-2")}>{websiteText("Cart-span-2", "text", "Ships from this store")}</span>}</h3>{items.map((i:any)=><div className="cart-item" key={i.variantId}><Link to={`/product/${i.productId}`}><img src={websiteImage("Cart-img", i.image)} alt={i.name} {...websiteElement("Cart-img")}/></Link><div><Link className="product-name" to={`/product/${i.productId}`}>{i.name}</Link><p>{i.label}</p>{issues.has(i.variantId)&&<p className="small muted">{t(issues.get(i.variantId)!)}</p>}{i.rental&&<><RentalPeriod period={i.rental}/><Link className="text-link small" to={`/product/${i.productId}`} {...websiteElement("Cart-Link-text-link")}>{websiteText("Cart-Link-text-link", "text", "Change rental dates")}</Link></>}<button className="text-link small" onClick={()=>s.add(i.variantId,0).catch((e:any)=>setError(e.message))} {...websiteElement("Cart-button-text-link")}>{websiteText("Cart-button-text-link", "text", "Remove")}</button></div><div className="quantity"><button aria-label={websiteText("Cart-button", "aria-label", "Decrease {0}",listingCopy(i).name)} onClick={()=>s.add(i.variantId,i.quantity-1).catch((e:any)=>setError(e.message))} {...websiteElement("Cart-button")}><Minus size={13}/></button><span>{i.quantity}</span><button aria-label={websiteText("Cart-button-2", "aria-label", "Increase {0}",listingCopy(i).name)} disabled={i.quantity>=i.available} onClick={()=>s.add(i.variantId,i.quantity+1).catch((e:any)=>setError(e.message))} {...websiteElement("Cart-button-2")}><Plus size={13}/></button></div><strong>{money(Number(i.price)*i.quantity*(i.rental?.duration||1),i.currency)}</strong></div>)}</section>;})}<Link to={websiteLink("Cart-Link-text-link-2", "/shop")} className="text-link" {...websiteElement("Cart-Link-text-link-2")}><ArrowLeft size={16}/> {websiteText("Cart-Link-text-link-2", "text", "A little more exploring")}</Link></div><aside className="panel order-summary" {...websiteSection("Cart-aside")}><h2 {...websiteElement("Cart-h2")}>{websiteText("Cart-h2", "text", "The good things add up.")}</h2>{currencies.map((c:any)=><div className="summary-line" key={c}><span {...websiteElement("Cart-span-3")}>{websiteText("Cart-span-3", "text", "Item subtotal ·")} {c}</span><strong>{money(s.cart.filter((i:any)=>i.currency===c).reduce((n:number,i:any)=>n+Number(i.price)*i.quantity*(i.rental?.duration||1),0),c)}</strong></div>)}<p className="muted small" {...websiteElement("Cart-p-muted")}>{websiteText("Cart-p-muted", "text", "Delivery, discounts, and any configured taxes are calculated at checkout.")}</p>{currencies.length>1&&<ErrorBox error="Your bag contains different currencies. Check out one currency at a time."/>}{issues.size>0&&<p className="notice" role="status">{t("Resolve unavailable items in your bag before checking out.")}</p>}<button disabled={currencies.length>1||issues.size>0} className="btn full" onClick={()=>s.openCheckout().catch((e:any)=>s.notify(e.message))} {...websiteElement("Cart-button-btn")}>{s.demoCheckout?t("Continue to demo checkout"):websiteText("Cart-button-btn", "text", "Continue to checkout")} <ArrowRight size={17}/></button><p className="secure-note" {...websiteElement("Cart-p-secure-note")}><LockKeyhole size={14}/> {s.demoCheckout?t("No payment will be collected."):websiteText("Cart-p-secure-note", "text", "Guest checkout available")}</p><div className="summary-note"><Leaf size={22}/><p {...websiteElement("Cart-p-2")}>{websiteText("Cart-p-2", "text", "Every good find supports an")}<br/>{websiteText("Cart-p-2", "text-1", "independent store.")}</p></div></aside></div></div>;}
 function Checkout({variantId}:{variantId?:string}) {
- return useShop().demoCheckout?<DemoCheckout variantId={variantId}/>:<LiveCheckout variantId={variantId}/>;
+ const {demoCheckout}=useShop();
+ return <CheckoutFlow key={demoCheckout?'demo':'live'} variantId={variantId} demo={Boolean(demoCheckout)}/>;
 }
 
-function DemoCheckout({variantId}:{variantId?:string}) {
- const {cart}=useShop();
- const items=variantId?cart.filter((item:any)=>item.variantId===variantId):cart;
- const [busy,setBusy]=useState(false);
+const blankCheckoutAddress={name:'',email:'',line1:'',line2:'',city:'',region:'',postal:'',country:'US'};
+type CheckoutContact={name:string;email:string} & Partial<typeof blankCheckoutAddress>;
+
+function CheckoutFlow({variantId,demo}:{variantId?:string;demo:boolean}) {
+ const s=useShop();
+ const [step,setStep]=useState(1);
+ const [address,setAddress]=useState<typeof blankCheckoutAddress>(()=>demo?blankCheckoutAddress:JSON.parse(sessionStorage.getItem('sw_address')||JSON.stringify(blankCheckoutAddress)));
+ const [shipping,setShipping]=useState<Record<string,string>>({});
+ const [quote,setQuote]=useState<any>(null);
+ const [coupon,setCoupon]=useState('');
+ const [appliedCoupon,setAppliedCoupon]=useState('');
+ const [payment,setPayment]=useState(s.providers.find((p:any)=>p.available)?.id||'');
  const [error,setError]=useState('');
- const [payment,setPayment]=useState<{total:string;currency:string}|null>(null);
- async function simulate() {
-  setBusy(true);
-  setError('');
-  try {setPayment(await api('/checkout/demo',{variantId}));}
-  catch(error:any) {setError(error.message);}
-  finally {setBusy(false);}
- }
- return <div className="container page narrow">
-  <Link className="text-link small" to="/cart"><ArrowLeft size={15}/> {t("Back to your bag")}</Link>
-  <section className="panel demo-checkout">
-   <h1>{t("Demo checkout")}</h1>
-   <p>{t("Shoppers can try a simulated payment. No money is charged and no order is sent to sellers.")}</p>
-   <ErrorBox error={error}/>
-   {payment?<div role="status" className="notice"><CheckCircle2 size={18}/> {t("Demo payment complete")} · {money(payment.total,payment.currency)}</div>:
-    items.length?<><ul className="demo-checkout-items">{items.map((item:any)=><li key={item.variantId}>
-     <span>{listingCopy(item).name} × {item.quantity}</span>
-     <strong>{money(Number(item.price)*item.quantity*(item.rental?.duration||1),item.currency)}</strong>
-    </li>)}</ul>
-    <button type="button" className="btn" disabled={busy} onClick={()=>void simulate()}>
-     {busy?t("Working…"):t("Run demo payment")}
-    </button></>:<p>{t("Your bag is empty.")}</p>}
-   {(payment||!items.length)&&<Link className="text-link" to="/shop">{t("Continue shopping")} <ArrowRight size={15}/></Link>}
-  </section>
- </div>;
-}
+ const [busy,setBusy]=useState(false);
+ const [consent,setConsent]=useState(false);
+ const [demoOrder,setDemoOrder]=useState<{quote:DemoQuote;contact:CheckoutContact}|null>(null);
 
-function LiveCheckout({variantId}:{variantId?:string}){const s=useShop(),[step,setStep]=useState(1),[address,setAddress]=useState<any>(()=>JSON.parse(sessionStorage.getItem('sw_address')||JSON.stringify({name:'',email:'',line1:'',line2:'',city:'',region:'',postal:'',country:'US'}))),[shipping,setShipping]=useState<Record<string,string>>({}),[quote,setQuote]=useState<any>(null),[coupon,setCoupon]=useState(''),[appliedCoupon,setAppliedCoupon]=useState(''),[payment,setPayment]=useState(s.providers.find((p:any)=>p.available)?.id||''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[consent,setConsent]=useState(false);
  const items=variantId?s.cart.filter((item:any)=>item.variantId===variantId):s.cart;
  const needsAddress=items.some((item:any)=>!item.itemType||item.itemType==='physical');
  const contact=needsAddress?address:{name:address.name,email:address.email};
- const recalc=async(c=appliedCoupon,methods=shipping)=>{const q=await api('/checkout/quote',{variantId,shipping:methods,coupon:c||undefined,...(step>1?{address:contact}:{})});setQuote(q);return q;};
- useEffect(()=>{if(items.length)recalc().catch(e=>setError(e.message));},[]);
- function updateAddress(key:string,value:string){const a={...address,[key]:value};setAddress(a);sessionStorage.setItem('sw_address',JSON.stringify(a));}
- async function next(e:FormEvent){e.preventDefault();setError('');setBusy(true);try{const q=await api('/checkout/quote',{variantId,address:contact,shipping,coupon:appliedCoupon||undefined});setQuote(q);if (!variantId) await api('/cart/recovery-consent',{consent,email:address.email});setStep(step+1);}catch(e:any){setError(e.message);}finally{setBusy(false);}}
- async function pay(){setBusy(true);setError('');try{const input={variantId,address:contact,shipping,coupon:appliedCoupon||undefined,provider:payment};const fingerprint=JSON.stringify({input,cart:items.map((item:any)=>({variantId:item.variantId,quantity:item.quantity,rental:item.rental}))});const previous=JSON.parse(sessionStorage.getItem('sw_checkout_attempt')||'null');const attempt=previous?.fingerprint===fingerprint?previous:{fingerprint:fingerprint,key:crypto.randomUUID(),accessToken:crypto.randomUUID()+crypto.randomUUID()};sessionStorage.setItem('sw_checkout_attempt',JSON.stringify(attempt));const r=await api('/checkout',{...input,accessToken:attempt.accessToken,referral:sessionStorage.getItem('sw_referral')||undefined},'POST',{'Idempotency-Key':attempt.key});sessionStorage.setItem(`sw_order_${r.orderId}`,attempt.accessToken);if(r.url)window.location.assign(r.url);else go(`/order/${r.orderId}?access=${encodeURIComponent(attempt.accessToken)}`);}catch(e:any){setError(e.message);}finally{setBusy(false);}}
+
+ async function recalc(code=appliedCoupon,methods=shipping,details=step>1?contact:undefined) {
+  const result=await api(demo?'/checkout/demo':'/checkout/quote',{variantId,shipping:methods,coupon:code||undefined,address:details});
+  setQuote(result);
+  return result;
+ }
+ useEffect(()=>{
+  if(!items.length)return;
+  setBusy(true);
+  recalc().catch(e=>setError(e.message)).finally(()=>setBusy(false));
+ },[]);
+
+ function updateAddress(key:keyof typeof blankCheckoutAddress,value:string) {
+  const updated={...address,[key]:value};
+  setAddress(updated);
+  if(!demo)sessionStorage.setItem('sw_address',JSON.stringify(updated));
+ }
+ async function next(e:FormEvent) {
+  e.preventDefault();
+  setError('');
+  setBusy(true);
+  try {
+   // A new address may change which delivery options are offered.
+   const methods=demo&&step===1?{}:shipping;
+   await recalc(appliedCoupon,methods,contact);
+   setShipping(methods);
+   if(!demo&&!variantId)await api('/cart/recovery-consent',{consent,email:address.email});
+   setStep(step+1);
+  } catch(e:any) {setError(e.message);}
+  finally {setBusy(false);}
+ }
+ async function chooseShipping(vendorId:string,method:string) {
+  const methods={...shipping,[vendorId]:method};
+  setError('');
+  setBusy(true);
+  try {
+   await recalc(appliedCoupon,methods);
+   setShipping(methods);
+  } catch(e:any) {setError(e.message);}
+  finally {setBusy(false);}
+ }
+ async function applyCoupon(e:FormEvent) {
+  e.preventDefault();
+  setError('');
+  setBusy(true);
+  try {
+   await recalc(coupon);
+   setAppliedCoupon(coupon);
+  } catch(e:any) {setError(e.message);}
+  finally {setBusy(false);}
+ }
+ async function pay() {
+  setBusy(true);
+  setError('');
+  try {
+   if(demo) {
+    const result=await recalc(appliedCoupon,shipping,contact);
+    setDemoOrder({quote:result,contact});
+    window.scrollTo(0,0);
+    return;
+   }
+   const input={variantId,address:contact,shipping,coupon:appliedCoupon||undefined,provider:payment};
+   const fingerprint=JSON.stringify({input,cart:items.map((item:any)=>({variantId:item.variantId,quantity:item.quantity,rental:item.rental}))});
+   const previous=JSON.parse(sessionStorage.getItem('sw_checkout_attempt')||'null');
+   const attempt=previous?.fingerprint===fingerprint?previous:{fingerprint:fingerprint,key:crypto.randomUUID(),accessToken:crypto.randomUUID()+crypto.randomUUID()};
+   sessionStorage.setItem('sw_checkout_attempt',JSON.stringify(attempt));
+   const r=await api('/checkout',{...input,accessToken:attempt.accessToken,referral:sessionStorage.getItem('sw_referral')||undefined},'POST',{'Idempotency-Key':attempt.key});
+   sessionStorage.setItem(`sw_order_${r.orderId}`,attempt.accessToken);
+   if(r.url)window.location.assign(r.url);
+   else go(`/order/${r.orderId}?access=${encodeURIComponent(attempt.accessToken)}`);
+  } catch(e:any) {setError(e.message);}
+  finally {setBusy(false);}
+ }
+ if(demoOrder)return <DemoOrderPreview quote={demoOrder.quote} contact={demoOrder.contact} onBack={()=>setDemoOrder(null)}/>;
  if(!items.length)return <div className="container page" {...websiteSection("Checkout-page")}><Empty title={websiteText("Checkout-Empty", "title", "Your bag is empty")} {...websiteElement("Checkout-Empty")}><Link to={websiteLink("Checkout-Link-btn", "/shop")} className="btn" {...websiteElement("Checkout-Link-btn")}>{websiteText("Checkout-Link-btn", "text", "Find something good")}</Link></Empty></div>;
- return <div className="container page checkout-page" {...websiteSection("Checkout-page-2")}><Link className="text-link small" to={websiteLink("Checkout-Link-text-link", "/cart")} {...websiteElement("Checkout-Link-text-link")}><ArrowLeft size={15}/> {websiteText("Checkout-Link-text-link", "text", "Back to your bag")}</Link><div className="page-heading" {...websiteSection("Checkout-page-heading")}><h1 {...websiteElement("Checkout-h1")}>{websiteText("Checkout-h1", "text", "A few details. Then it’s yours.")}</h1><span className="secure-note" {...websiteElement("Checkout-span-secure-note")}><LockKeyhole size={15}/> {websiteText("Checkout-span-secure-note", "text", "Secure checkout")}</span></div><div className="checkout-steps">{[t('Your details'),t(needsAddress?'Delivery':'Fulfillment'),t('Payment')].map((label,i)=><button key={label} disabled={i+1>step} className={i+1===step?'active':i+1<step?'complete':''} onClick={()=>setStep(i+1)}><span>{i+1<step?<Check size={14}/>:i+1}</span>{label}<ChevronRight size={14}/></button>)}</div><div className="checkout-layout" {...websiteSection("Checkout-checkout-layout")}><div><ErrorBox error={error}/>{step===1?<form className="panel address-form" onSubmit={next}><h2 {...websiteElement("Checkout-h2")}>{needsAddress?websiteText("Checkout-h2", "text", "Where should we send your items?"):websiteText("Checkout-h2", "text-1", "Contact details")}</h2><p className="muted" {...websiteElement("Checkout-p-muted")}>{websiteText("Checkout-p-muted", "text", "Checkout as a guest. No account needed.")}</p><Field label={websiteText("Checkout-Field", "label", "Email address")} type="email" name="email" autoComplete="email" required value={address.email} onChange={(e:any)=>updateAddress('email',e.target.value)} {...websiteElement("Checkout-Field")}/><Field label={websiteText("Checkout-Field-2", "label", "Full name")} name="name" autoComplete="shipping name" required minLength={2} value={address.name} onChange={(e:any)=>updateAddress('name',e.target.value)} {...websiteElement("Checkout-Field-2")}/>{needsAddress&&<><Field label={websiteText("Checkout-Field-3", "label", "Street address")} name="address-line1" autoComplete="shipping address-line1" required minLength={4} value={address.line1} onChange={(e:any)=>updateAddress('line1',e.target.value)} {...websiteElement("Checkout-Field-3")}/><Field label={websiteText("Checkout-Field-4", "label", "Apartment, suite, etc. (optional)")} name="address-line2" autoComplete="shipping address-line2" value={address.line2} onChange={(e:any)=>updateAddress('line2',e.target.value)} {...websiteElement("Checkout-Field-4")}/><div className="field-pair"><Field label={websiteText("Checkout-Field-5", "label", "City")} autoComplete="shipping address-level2" required minLength={2} value={address.city} onChange={(e:any)=>updateAddress('city',e.target.value)} {...websiteElement("Checkout-Field-5")}/><Field label={websiteText("Checkout-Field-6", "label", "State / region")} autoComplete="shipping address-level1" required value={address.region} onChange={(e:any)=>updateAddress('region',e.target.value)} {...websiteElement("Checkout-Field-6")}/></div><div className="field-pair"><Field label={websiteText("Checkout-Field-7", "label", "Postal code")} autoComplete="shipping postal-code" required minLength={2} value={address.postal} onChange={(e:any)=>updateAddress('postal',e.target.value)} {...websiteElement("Checkout-Field-7")}/><label className="field"><span {...websiteElement("Checkout-span")}>{websiteText("Checkout-span", "text", "Country")}</span><select autoComplete="shipping country" value={address.country} onChange={e=>updateAddress('country',e.target.value)}>{[['US','United States'],['CA','Canada'],['GB','United Kingdom'],['JM','Jamaica'],['CO','Colombia'],['AU','Australia'],['FR','France'],['DE','Germany']].map(([code,name])=><option value={code} key={code}>{regionLabel(code,name)}</option>)}</select></label></div></>}{!variantId&&<label className="checkbox" {...websiteElement("Checkout-label-checkbox")}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>{websiteText("Checkout-label-checkbox", "text", "Email me a reminder if I leave these finds behind.")}</label>}<button className="btn" disabled={busy} {...websiteElement("Checkout-button-btn")}>{needsAddress?websiteText("Checkout-button-btn", "text", "Continue to delivery"):websiteText("Checkout-button-btn", "text-1", "Review fulfillment")} <ArrowRight size={16}/></button></form>:step===2?<form onSubmit={next}><div className="panel address-preview"><div><strong>{address.name}</strong>{needsAddress&&<p>{address.line1}, {address.city}, {address.postal}</p>}<p>{address.email}</p></div><button type="button" className="text-link" onClick={()=>setStep(1)} {...websiteElement("Checkout-button-text-link")}>{websiteText("Checkout-button-text-link", "text", "Edit")}</button></div>{quote?.groups.map((g:any)=><section className="panel" key={g.vendorId} {...websiteSection("Checkout-section")}><h3 {...websiteElement("Checkout-h3")}><Store size={18}/> {g.method==='none'?g.vendorName:websiteText("Checkout-h3", "text", "Delivery from {0}",g.vendorName)}</h3>{g.lines.some((item:any)=>item.itemType==='service')&&<p {...websiteElement("Checkout-p")}>{websiteText("Checkout-p", "text", "The seller will contact you to arrange your service.")}</p>}{g.lines.some((item:any)=>item.itemType==='rental')&&<p {...websiteElement("Checkout-p-2")}>{websiteText("Checkout-p-2", "text", "The seller will arrange rental pickup and return after payment.")}</p>}{g.lines.some((item:any)=>item.itemType==='digital')&&<p {...websiteElement("Checkout-p-3")}>{websiteText("Checkout-p-3", "text", "Download your files from the order after payment.")}</p>}{g.methods.map((m:any)=><label className={`delivery-option ${g.method===m.id?'selected':''}`} key={m.id}><input type="radio" name={g.vendorId} value={m.id} checked={g.method===m.id} onChange={async()=>{const methods={...shipping,[g.vendorId]:m.id};setShipping(methods);try{await recalc(appliedCoupon,methods);}catch(e:any){setError(e.message);}}}/><div><strong>{t(m.name)}</strong><span>{t(m.estimate)}</span></div><strong {...websiteElement("Checkout-strong")}>{Number(m.price)?money(m.price,quote.currency):websiteText("Checkout-strong", "text", "Free")}</strong></label>)}</section>)}<button className="btn" disabled={busy} {...websiteElement("Checkout-button-btn-2")}>{websiteText("Checkout-button-btn-2", "text", "Continue to payment")} <ArrowRight size={16}/></button></form>:<section className="panel" {...websiteSection("Checkout-section-2")}><h2 {...websiteElement("Checkout-h2-2")}>{websiteText("Checkout-h2-2", "text", "The final little step.")}</h2><p className="muted" {...websiteElement("Checkout-p-muted-2")}>{websiteText("Checkout-p-muted-2", "text", "Choose how you’d like to pay. Your order total is shown before authorization.")}</p>{s.providers.map((p:any)=><label key={p.id} className={`payment-option ${!p.available?'disabled':''} ${payment===p.id?'selected':''}`}><input type="radio" name="payment" disabled={!p.available} checked={payment===p.id} onChange={()=>setPayment(p.id)}/><div><strong {...websiteElement("Checkout-strong-2")}>{p.id==='mock'?websiteText("Checkout-strong-2", "text", "Local test payment"):p.id==='stripe'?websiteText("Checkout-strong-2", "text-1", "Card & eligible wallets"):p.id==='paypal'?'PayPal':'WooPayments'}</strong><p {...websiteElement("Checkout-p-4")}>{p.id==='mock'?websiteText("Checkout-p-4", "text", "Simulate success, failure, or partial payment. No real money is charged."):p.available?websiteText("Checkout-p-4", "text-1", "{0} · You’ll continue to secure provider-hosted checkout.",statusLabel(p.mode)):p.reason}</p>{p.id==='paypal'&&p.available&&<p {...websiteElement("Checkout-p-5")}>{websiteText("Checkout-p-5", "text", "Each store may appear as a separate merchant charge.")}</p>}</div>{p.available&&<LockKeyhole size={17}/>}</label>)}<p className="small muted" {...websiteElement("Checkout-p-small")}>{websiteText("Checkout-p-small", "text", "By continuing, you accept the")} <Link to={websiteLink("Checkout-Link", "/policies")} {...websiteElement("Checkout-Link")}>{websiteText("Checkout-Link", "text", "checkout and return terms")}</Link>.</p><button className="btn full" disabled={busy||!payment} onClick={pay} {...websiteElement("Checkout-button-btn-3")}>{busy?<LoaderCircle className="spin" size={18}/>:<LockKeyhole size={17}/>} {payment==='mock'?websiteText("Checkout-button-btn-3", "text", "Create test order"):websiteText("Checkout-button-btn-3", "text-1", "Continue to secure payment")} · {money(quote?.total||0,quote?.currency)}</button></section>}</div><aside className="panel order-summary" {...websiteSection("Checkout-aside")}><h2 {...websiteElement("Checkout-h2-3")}>{websiteText("Checkout-h2-3", "text", "Your good finds.")}</h2>{items.map((i:any)=><div className="mini-item" key={i.variantId}><div><img src={websiteImage("Checkout-img", i.image)} alt={i.name} {...websiteElement("Checkout-img")}/><span>{i.quantity}</span></div><p><strong>{i.name}</strong><small>{i.vendorName}</small>{i.rental&&<small>{i.rental.duration} {rentalUnit(i.rental.unit,i.rental.duration)}</small>}</p><strong>{money(Number(i.price)*i.quantity*(i.rental?.duration||1),i.currency)}</strong></div>)}<form className="coupon-form" onSubmit={async e=>{e.preventDefault();setError('');try{await recalc(coupon);setAppliedCoupon(coupon);}catch(e:any){setError(e.message);}}}><input aria-label={websiteText("Checkout-input", "aria-label", "Discount code")} placeholder={websiteText("Checkout-input", "placeholder", "Discount code")} value={coupon} onChange={e=>setCoupon(e.target.value.toUpperCase())} {...websiteElement("Checkout-input")}/><button type="submit" {...websiteElement("Checkout-button")}>{websiteText("Checkout-button", "text", "Apply")}</button></form>{quote&&<><Summary quote={quote}/>{!quote.taxConfigured&&<p className="test-note" {...websiteElement("Checkout-p-test-note")}>{websiteText("Checkout-p-test-note", "text", "Local preview: tax configuration is not confirmed. Live checkout is gated until configured.")}</p>}</>}<p className="secure-note" {...websiteElement("Checkout-p-secure-note")}><ShieldCheck size={15}/> {websiteText("Checkout-p-secure-note", "text", "Clear totals. No surprises.")}</p></aside></div></div>;
+ return <div className="container page checkout-page" {...websiteSection("Checkout-page-2")}><Link className="text-link small" to={websiteLink("Checkout-Link-text-link", "/cart")} {...websiteElement("Checkout-Link-text-link")}><ArrowLeft size={15}/> {websiteText("Checkout-Link-text-link", "text", "Back to your bag")}</Link><div className="page-heading" {...websiteSection("Checkout-page-heading")}><h1 {...websiteElement("Checkout-h1")}>{websiteText("Checkout-h1", "text", "A few details. Then it’s yours.")}</h1><span className="secure-note" {...websiteElement("Checkout-span-secure-note")}><LockKeyhole size={15}/> {demo?t("Demo checkout"):websiteText("Checkout-span-secure-note", "text", "Secure checkout")}</span></div>{demo&&<p className="test-note">{t("Use sample contact and delivery details. No payment will be collected.")}</p>}<div className="checkout-steps">{[t('Your details'),t(needsAddress?'Delivery':'Fulfillment'),t('Payment')].map((label,i)=><button key={label} disabled={busy||i+1>step} className={i+1===step?'active':i+1<step?'complete':''} onClick={()=>setStep(i+1)}><span>{i+1<step?<Check size={14}/>:i+1}</span>{label}<ChevronRight size={14}/></button>)}</div><div className="checkout-layout" {...websiteSection("Checkout-checkout-layout")}><div><ErrorBox error={error}/>{step===1?<form className="panel address-form" onSubmit={next}><h2 {...websiteElement("Checkout-h2")}>{needsAddress?websiteText("Checkout-h2", "text", "Where should we send your items?"):websiteText("Checkout-h2", "text-1", "Contact details")}</h2><p className="muted" {...websiteElement("Checkout-p-muted")}>{websiteText("Checkout-p-muted", "text", "Checkout as a guest. No account needed.")}</p><Field label={websiteText("Checkout-Field", "label", "Email address")} type="email" name="email" autoComplete={demo?"off":"email"} required value={address.email} onChange={(e:any)=>updateAddress('email',e.target.value)} {...websiteElement("Checkout-Field")}/><Field label={websiteText("Checkout-Field-2", "label", "Full name")} name="name" autoComplete={demo?"off":"shipping name"} required minLength={2} value={address.name} onChange={(e:any)=>updateAddress('name',e.target.value)} {...websiteElement("Checkout-Field-2")}/>{needsAddress&&<><Field label={websiteText("Checkout-Field-3", "label", "Street address")} name="address-line1" autoComplete={demo?"off":"shipping address-line1"} required minLength={4} value={address.line1} onChange={(e:any)=>updateAddress('line1',e.target.value)} {...websiteElement("Checkout-Field-3")}/><Field label={websiteText("Checkout-Field-4", "label", "Apartment, suite, etc. (optional)")} name="address-line2" autoComplete={demo?"off":"shipping address-line2"} value={address.line2} onChange={(e:any)=>updateAddress('line2',e.target.value)} {...websiteElement("Checkout-Field-4")}/><div className="field-pair"><Field label={websiteText("Checkout-Field-5", "label", "City")} autoComplete={demo?"off":"shipping address-level2"} required minLength={2} value={address.city} onChange={(e:any)=>updateAddress('city',e.target.value)} {...websiteElement("Checkout-Field-5")}/><Field label={websiteText("Checkout-Field-6", "label", "State / region")} autoComplete={demo?"off":"shipping address-level1"} required value={address.region} onChange={(e:any)=>updateAddress('region',e.target.value)} {...websiteElement("Checkout-Field-6")}/></div><div className="field-pair"><Field label={websiteText("Checkout-Field-7", "label", "Postal code")} autoComplete={demo?"off":"shipping postal-code"} required minLength={2} value={address.postal} onChange={(e:any)=>updateAddress('postal',e.target.value)} {...websiteElement("Checkout-Field-7")}/><label className="field"><span {...websiteElement("Checkout-span")}>{websiteText("Checkout-span", "text", "Country")}</span><select autoComplete={demo?"off":"shipping country"} value={address.country} onChange={e=>updateAddress('country',e.target.value)}>{[['US','United States'],['CA','Canada'],['GB','United Kingdom'],['JM','Jamaica'],['CO','Colombia'],['AU','Australia'],['FR','France'],['DE','Germany']].map(([code,name])=><option value={code} key={code}>{regionLabel(code,name)}</option>)}</select></label></div></>}{!demo&&!variantId&&<label className="checkbox" {...websiteElement("Checkout-label-checkbox")}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>{websiteText("Checkout-label-checkbox", "text", "Email me a reminder if I leave these finds behind.")}</label>}<button className="btn" disabled={busy} {...websiteElement("Checkout-button-btn")}>{needsAddress?websiteText("Checkout-button-btn", "text", "Continue to delivery"):websiteText("Checkout-button-btn", "text-1", "Review fulfillment")} <ArrowRight size={16}/></button></form>:step===2?<form onSubmit={next}><div className="panel address-preview"><div><strong>{address.name}</strong>{needsAddress&&<p>{address.line1}, {address.city}, {address.postal}</p>}<p>{address.email}</p></div><button type="button" className="text-link" disabled={busy} onClick={()=>setStep(1)} {...websiteElement("Checkout-button-text-link")}>{websiteText("Checkout-button-text-link", "text", "Edit")}</button></div>{quote?.groups.map((g:any)=><section className="panel" key={g.vendorId} {...websiteSection("Checkout-section")}><h3 {...websiteElement("Checkout-h3")}><Store size={18}/> {g.method==='none'?g.vendorName:websiteText("Checkout-h3", "text", "Delivery from {0}",g.vendorName)}</h3>{g.lines.some((item:any)=>item.itemType==='service')&&<p {...websiteElement("Checkout-p")}>{websiteText("Checkout-p", "text", "The seller will contact you to arrange your service.")}</p>}{g.lines.some((item:any)=>item.itemType==='rental')&&<p {...websiteElement("Checkout-p-2")}>{websiteText("Checkout-p-2", "text", "The seller will arrange rental pickup and return after payment.")}</p>}{g.lines.some((item:any)=>item.itemType==='digital')&&<p {...websiteElement("Checkout-p-3")}>{websiteText("Checkout-p-3", "text", "Download your files from the order after payment.")}</p>}{g.methods.map((m:any)=><label className={`delivery-option ${g.method===m.id?'selected':''}`} key={m.id}><input type="radio" name={g.vendorId} value={m.id} checked={g.method===m.id} disabled={busy} onChange={()=>void chooseShipping(g.vendorId,m.id)}/><div><strong>{t(m.name)}</strong><span>{t(m.estimate)}</span></div><strong {...websiteElement("Checkout-strong")}>{Number(m.price)?money(m.price,quote.currency):websiteText("Checkout-strong", "text", "Free")}</strong></label>)}</section>)}<button className="btn" disabled={busy} {...websiteElement("Checkout-button-btn-2")}>{websiteText("Checkout-button-btn-2", "text", "Continue to payment")} <ArrowRight size={16}/></button></form>:<section className="panel" {...websiteSection("Checkout-section-2")}><h2 {...websiteElement("Checkout-h2-2")}>{websiteText("Checkout-h2-2", "text", "The final little step.")}</h2>{demo?<div className="payment-option selected">
+    <input type="radio" aria-label={t("Demo payment")} checked readOnly/>
+    <div><strong>{t("Demo payment")}</strong><p>{t("Shoppers can try a simulated payment. No money is charged and no order is sent to sellers.")}</p></div>
+   </div>:<><p className="muted" {...websiteElement("Checkout-p-muted-2")}>{websiteText("Checkout-p-muted-2", "text", "Choose how you’d like to pay. Your order total is shown before authorization.")}</p>{s.providers.map((p:any)=><label key={p.id} className={`payment-option ${!p.available?'disabled':''} ${payment===p.id?'selected':''}`}><input type="radio" name="payment" disabled={!p.available} checked={payment===p.id} onChange={()=>setPayment(p.id)}/><div><strong {...websiteElement("Checkout-strong-2")}>{p.id==='mock'?websiteText("Checkout-strong-2", "text", "Local test payment"):p.id==='stripe'?websiteText("Checkout-strong-2", "text-1", "Card & eligible wallets"):p.id==='paypal'?'PayPal':'WooPayments'}</strong><p {...websiteElement("Checkout-p-4")}>{p.id==='mock'?websiteText("Checkout-p-4", "text", "Simulate success, failure, or partial payment. No real money is charged."):p.available?websiteText("Checkout-p-4", "text-1", "{0} · You’ll continue to secure provider-hosted checkout.",statusLabel(p.mode)):p.reason}</p>{p.id==='paypal'&&p.available&&<p {...websiteElement("Checkout-p-5")}>{websiteText("Checkout-p-5", "text", "Each store may appear as a separate merchant charge.")}</p>}</div>{p.available&&<LockKeyhole size={17}/>}</label>)}<p className="small muted" {...websiteElement("Checkout-p-small")}>{websiteText("Checkout-p-small", "text", "By continuing, you accept the")} <Link to={websiteLink("Checkout-Link", "/policies")} {...websiteElement("Checkout-Link")}>{websiteText("Checkout-Link", "text", "checkout and return terms")}</Link>.</p></>}<button className="btn full" disabled={busy||!quote||(!demo&&!payment)} onClick={pay} {...websiteElement("Checkout-button-btn-3")}>{busy?<LoaderCircle className="spin" size={18}/>:<LockKeyhole size={17}/>} {demo?t("Create demo order"):payment==='mock'?websiteText("Checkout-button-btn-3", "text", "Create test order"):websiteText("Checkout-button-btn-3", "text-1", "Continue to secure payment")} · {money(quote?.total||0,quote?.currency)}</button></section>}</div><aside className="panel order-summary" {...websiteSection("Checkout-aside")}><h2 {...websiteElement("Checkout-h2-3")}>{websiteText("Checkout-h2-3", "text", "Your good finds.")}</h2>{items.map((i:any)=><div className="mini-item" key={i.variantId}><div><img src={websiteImage("Checkout-img", i.image)} alt={i.name} {...websiteElement("Checkout-img")}/><span>{i.quantity}</span></div><p><strong>{i.name}</strong><small>{i.vendorName}</small>{i.rental&&<small>{i.rental.duration} {rentalUnit(i.rental.unit,i.rental.duration)}</small>}</p><strong>{money(Number(i.price)*i.quantity*(i.rental?.duration||1),i.currency)}</strong></div>)}<form className="coupon-form" onSubmit={applyCoupon}><input aria-label={websiteText("Checkout-input", "aria-label", "Discount code")} placeholder={websiteText("Checkout-input", "placeholder", "Discount code")} value={coupon} onChange={e=>setCoupon(e.target.value.toUpperCase())} {...websiteElement("Checkout-input")}/><button type="submit" disabled={busy} {...websiteElement("Checkout-button")}>{websiteText("Checkout-button", "text", "Apply")}</button></form>{quote&&<><Summary quote={quote}/>{!quote.taxConfigured&&<p className="test-note" {...websiteElement("Checkout-p-test-note")}>{demo?t("Taxes are estimated for this demo."):websiteText("Checkout-p-test-note", "text", "Local preview: tax configuration is not confirmed. Live checkout is gated until configured.")}</p>}</>}<p className="secure-note" {...websiteElement("Checkout-p-secure-note")}><ShieldCheck size={15}/> {websiteText("Checkout-p-secure-note", "text", "Clear totals. No surprises.")}</p></aside></div></div>;
+}
+type DemoQuote={
+ currency:string;
+ requiresShipping:boolean;
+ groups:{
+  vendorId:string;
+  vendorName:string;
+  method:string;
+  methods:{id:string;name:string}[];
+  lines:{variantId:string;image:string;name:string;sku:string;label:string;quantity:number;subtotal:string}[];
+ }[];
+};
+
+function DemoOrderPreview({quote,contact,onBack}:{quote:DemoQuote;contact:CheckoutContact;onBack:()=>void}) {
+ const [outcome,setOutcome]=useState<'pending'|'paid'|'failed'|'partial'>('pending');
+ const paid=outcome==='paid';
+ const headings={
+  pending:"Your demo order is awaiting payment.",
+  paid:"Demo payment complete",
+  failed:"That demo payment didn’t go through.",
+  partial:"Demo payment partially complete."
+ };
+ return <div className="container page">
+  <button type="button" className="text-link small" onClick={onBack}><ArrowLeft size={15}/> {t("Back to checkout")}</button>
+  <div className={`order-intro ${paid?'success':''}`} role="status">
+   {paid?<CheckCircle2 size={48}/>:<Package size={48}/>}
+   <span className="eyebrow">{t("DEMO ORDER")}</span>
+   <h1>{t(headings[outcome])}</h1>
+   <p>{t("Shoppers can try a simulated payment. No money is charged and no order is sent to sellers.")}</p>
+  </div>
+  {!paid&&<section className="panel simulation">
+   <h3>{t("Test this checkout")}</h3>
+   <div className="button-row">
+    <button type="button" className="btn" onClick={()=>setOutcome('paid')}>{t("Simulate successful payment")}</button>
+    <button type="button" className="btn secondary" onClick={()=>setOutcome('failed')}>{t("Simulate failure")}</button>
+    {quote.groups.length>1&&<button type="button" className="btn secondary" onClick={()=>setOutcome('partial')}>{t("Simulate partial payment")}</button>}
+   </div>
+  </section>}
+  <div className="checkout-layout">
+   <div>
+    {quote.groups.map((group,index)=>{
+     const paymentState=paid||(outcome==='partial'&&index===0)?'paid':outcome==='failed'?'failed':'pending';
+     const method=group.methods.find(option=>option.id===group.method);
+     return <section className="panel" key={group.vendorId}>
+      <h3><Store size={18}/> {group.vendorName} <span className={`status ${paymentState}`}>{statusLabel(paymentState)}</span></h3>
+      <p className="small muted">{method?t(method.name):t("No shipping")}</p>
+      {group.lines.map(item=><div className="order-item" key={item.variantId}>
+       <img src={item.image} alt=""/>
+       <div><strong>{listingCopy(item).name}</strong><p>{variantLabel(item,item)} {t("· Qty")} {item.quantity}</p></div>
+       <strong>{money(item.subtotal,quote.currency)}</strong>
+      </div>)}
+     </section>;
+    })}
+    <Link className="text-link" to="/shop">{t("Continue shopping")} <ArrowRight size={15}/></Link>
+   </div>
+   <aside className="demo-order-summary">
+    <section className="panel">
+     <h3>{t("Order summary")}</h3>
+     <Summary quote={quote}/>
+    </section>
+    <section className="panel">
+     <h3>{t(quote.requiresShipping?"Delivery details":"Contact details")}</h3>
+     <p>{contact.name}{quote.requiresShipping&&<><br/>{contact.line1}{contact.line2&&<><br/>{contact.line2}</>}<br/>{contact.city}, {contact.region} {contact.postal}<br/>{regionLabel(contact.country||'',contact.country||'')}</>}</p>
+     <p>{contact.email}</p>
+    </section>
+   </aside>
+  </div>
+ </div>;
 }
 function Summary({quote:q}:{quote:any}){return <div {...websiteSection("Summary-template")}><div className="summary-line"><span {...websiteElement("Summary-span")}>{websiteText("Summary-span", "text", "Items")}</span><span>{money(q.subtotal,q.currency)}</span></div>{Number(q.discount)>0&&<div className="summary-line discount"><span {...websiteElement("Summary-span-2")}>{websiteText("Summary-span-2", "text", "Discount")} {q.coupon}</span><span>−{money(q.discount,q.currency)}</span></div>}{q.requiresShipping!==false&&<div className="summary-line"><span {...websiteElement("Summary-span-3")}>{websiteText("Summary-span-3", "text", "Delivery")}</span><span {...websiteElement("Summary-span-4")}>{Number(q.shipping)?money(q.shipping,q.currency):websiteText("Summary-span-4", "text", "Free")}</span></div>}<div className="summary-line"><span {...websiteElement("Summary-span-5")}>{websiteText("Summary-span-5", "text", "Tax")}</span><span>{money(q.tax,q.currency)}</span></div><div className="summary-total"><span {...websiteElement("Summary-span-6")}>{websiteText("Summary-span-6", "text", "Total")} <small>{q.currency}</small></span><strong>{money(q.total,q.currency)}</strong></div></div>;}
 function Order({orderId,access,capture}:{orderId:string;access:string;capture:boolean}){const s=useShop(),[order,setOrder]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);const token=access||sessionStorage.getItem(`sw_order_${orderId}`)||'';const headers={'X-Order-Access':token};const load=()=>api(`/orders/${orderId}`,undefined,undefined,headers).then(setOrder);useEffect(()=>{load().catch(e=>setError(e.message));if(capture)api(`/orders/${orderId}/reconcile`,{capture:true},'POST',headers).then(setOrder).catch(e=>setError(e.message));},[orderId]);async function simulate(outcome:string){setBusy(true);try{await api(`/orders/${orderId}/simulate`,{outcome},'POST',headers);await load();await s.refresh();if(outcome==='failure')sessionStorage.removeItem('sw_checkout_attempt');}catch(e:any){setError(e.message);}finally{setBusy(false);}}

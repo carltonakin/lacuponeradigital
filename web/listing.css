@@ -69,20 +69,6 @@
   font-size: .85rem;
 }
 
-.demo-checkout {
-  margin-top: 16px;
-}
-
-.demo-checkout-items {
-  margin: 20px 0;
-  padding: 0;
-  list-style: none;
-}
-
-.demo-checkout-items li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 0;
-  border-top: 1px solid var(--brand-border);
+.demo-order-summary {
+  overflow-wrap: anywhere;
 }
