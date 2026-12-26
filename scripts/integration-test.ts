@@ -362,6 +362,7 @@ try{
  await test('Stocked catalog samples can be tried only in demo checkout',async()=>{
    const client=new Client();await client.boot();
    const variantId=first.variants[0].id;
+   const otherVariantId=second.variants[0].id;
    const sample={variantId,quantity:1};
    const demoControl='/admin/providers/demo';
    const [original]=await query('SELECT data FROM Products WHERE id=@id',{id:first.id});
@@ -383,6 +384,17 @@ try{
      assert.equal(simulation.data.orderId,undefined);
      assert.deepEqual(await state(),before);
 
+     const added=await client.call('/cart/items',{variantId:otherVariantId,quantity:1});
+     assert.equal(added.status,200,JSON.stringify(added.data));
+     assert.deepEqual(new Set(added.data.items.map((item:any)=>item.variantId)),new Set([variantId,otherVariantId]));
+     const fullCart=await client.call('/checkout/demo',{});
+     assert.equal(fullCart.status,200,JSON.stringify(fullCart.data));
+     assert.equal(fullCart.data.demo,true);
+     assert.equal(fullCart.data.currency,simulation.data.currency);
+     assert(Number(fullCart.data.total)>Number(simulation.data.total));
+     assert.equal(fullCart.data.orderId,undefined);
+     assert.deepEqual(await state(),before);
+
      assert.equal((await admin.call(demoControl,{enabled:false,currencies:[]})).status,200);
      assert.equal((await client.call('/cart/items',sample)).status,404);
      assert.equal((await client.call('/checkout/demo',{variantId})).status,403);
@@ -390,7 +402,8 @@ try{
      assert.equal(paid.status,400,JSON.stringify(paid.data));
      assert.match(paid.data.error,/not currently available to buy/);
      assert.deepEqual(await state(),before);
-     assert.deepEqual((await client.call('/cart/items',{variantId,quantity:0})).data.items,[]);
+     const remaining=await client.call('/cart/items',{variantId,quantity:0});
+     assert.deepEqual(remaining.data.items.map((item:any)=>item.variantId),[otherVariantId]);
    } finally {
      await admin.call(demoControl,{enabled:false,currencies:[]});
      await query('UPDATE Products SET data=@data WHERE id=@id',{id:first.id,data:original.data});

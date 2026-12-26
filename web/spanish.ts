@@ -255,6 +255,8 @@ export const spanish: Readonly<Record<string, string>> = {
   "Item subtotal ·": "Subtotal de artículos ·",
   "Delivery, discounts, and any configured taxes are calculated at checkout.": "El envío, los descuentos y los impuestos aplicables se calculan al pagar.",
   "Continue to checkout": "Continuar al pago",
+  "Continue to demo checkout": "Continuar a la compra de demostración",
+  "No payment will be collected.": "No se cobrará ningún pago.",
   "Guest checkout available": "Puedes comprar como invitado",
   "Every good find supports an": "Cada compra apoya a una",
   "independent store.": "tienda independiente.",

@@ -24,7 +24,7 @@ Enter the actual stock or booking capacity for each variant. For a digital produ
 
 Customers can add available items from approved stores while payment onboarding is pending. To accept payment, verify that a supported provider is available in **Host workspace > Payments** and that the store shows charges and payouts enabled in **Vendor workspace > Payments**. Run `npm run test:integration` against local SQL Server after changes to cart or checkout rules.
 
-While **Demo checkout** is active, use **Try demo checkout** on a stocked catalog sample to test the simulated payment. Only the simulation accepts catalog samples. Simulating a payment leaves stock, orders, and seller notifications untouched.
+While **Demo checkout** is active, use **Try demo checkout** on a stocked catalog sample, or add items to your shopping bag and select **Continue to demo checkout**. The shopping bag simulates a payment for all its eligible items in the same currency. Only the simulation accepts catalog samples. Simulating a payment leaves stock, orders, and seller notifications untouched.
 
 ### Deployment and credential storage
 
