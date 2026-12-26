@@ -76,13 +76,14 @@ app.post('/api/cart/items', async (req, res) => {
           p.itemType,p.data,v.id AS vendorId
         FROM ProductVariants pv JOIN Products p ON p.id=pv.productId JOIN Vendors v ON v.id=p.vendorId
         WHERE pv.id=@variant AND pv.active=1 AND (p.itemType<>'digital' OR pv.digitalAssetId IS NOT NULL)
-          AND p.status='published' AND v.status='approved' AND (v.paymentEligible=1 OR @demo=1)
+          AND p.status='published' AND v.status='approved'
           AND COALESCE(JSON_VALUE(p.data,'$.catalogPreview'),'false')<>'true'
-      `, {...params,demo:demoCheckoutAvailable()}, tx);
+      `, params, tx);
       assert(variant, 'This item is unavailable.', 404);
       assert(!req.tenant || req.tenant===variant.vendorId, 'This item belongs to another store.', 403);
       const [existing] = await query('SELECT quantity,rentalSelection FROM CartItems WITH(UPDLOCK,HOLDLOCK) WHERE cartId=@cart AND variantId=@variant', params, tx);
       if (input.increment && variant.itemType!=='rental') quantity += existing?.quantity??0;
+      assert(variant.available>0, 'This option is out of stock.', 409);
       assert(quantity<=99 && variant.available>=quantity, 'Requested quantity is not available.', 409);
       if (variant.itemType === 'rental') {
         const period = rentalWindow(parse(variant.data).rental, input.rental ?? (parse(existing?.rentalSelection, null) || undefined));

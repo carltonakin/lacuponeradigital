@@ -28,7 +28,7 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
     name: product.name || '', description: product.description || '', category: product.category || categories[0]?.slug || 'home',
     currency: product.currency || currency, image: product.image || '', images: product.images, media: product.media,
     itemType: product.itemType || 'physical', status: inventory ? 'pending_review' : product.status || 'draft', version: product.version,
-    data: product.data || {}, variants: product.variants?.map((variant:any)=>({...variant,labelEs:product.data?.translations?.es?.variantLabels?.[variant.sku]||''})) || [{sku: '', label: 'Default', price: '', stock: 0}]
+    data: product.data || {}, variants: product.variants?.map((variant:any)=>({...variant,labelEs:product.data?.translations?.es?.variantLabels?.[variant.sku]||''})) || [{sku: '', label: 'Default', price: '', stock: ''}]
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -85,7 +85,8 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
     setError('');
     try {
       const variants = draft.variants.map((variant: any) => ({
-        ...variant, regularPrice: variant.regularPrice || undefined, image: variant.image || undefined
+        ...variant, stock:type==='digital' ? variant.stock || 0 : variant.stock,
+        regularPrice: variant.regularPrice || undefined, image: variant.image || undefined
       }));
       const data = {...draft.data, ...(type === 'rental' ? {rental} : {})};
       if (!inventory || draft.data.translations?.es) {
@@ -165,6 +166,7 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
           </div>
         </div>
         <h3>{t("Variants")}</h3>
+        {type!=='digital'&&<p className="small muted">{t('Enter the available quantity for each option. A quantity of 0 prevents new cart additions.')}</p>}
         {draft.variants.map((variant: any, index: number) => <div className="listing-variant" key={variant.id || index}>
           <div className="variant-row">
             {[['label', 'Variant name'], ['sku', 'SKU'], ['price', type === 'rental' ? t('Price per {0}',rentalUnit(rental.unit)) : 'Selling price'], ['regularPrice', 'Regular price'],
@@ -172,7 +174,7 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
               <Field key={field} label={t(label)} type={field === 'stock' ? 'number' : 'text'} min={field === 'stock' ? 0 : undefined}
                 inputMode={field === 'price' || field === 'regularPrice' ? 'decimal' : undefined}
                 required={field !== 'regularPrice'} value={variant[field] ?? ''} onChange={(e: any) => updateVariant(index, {
-                  [field]: field === 'stock' ? Number(e.target.value) : e.target.value
+                  [field]: field==='stock' && e.target.value!=='' ? Number(e.target.value) : e.target.value
                 })}/>)}
           </div>
           <div className="field-pair">
@@ -192,7 +194,7 @@ export function ProductEditor({product,onClose,onSaved,inventory}:{
           {draft.variants.length > 1 && <button type="button" className="text-link" onClick={() => removeVariant(index)}>{t("Remove variant")}</button>}
         </div>)}
         <button type="button" className="text-link" disabled={draft.variants.length >= 100} onClick={() => update('variants', [...draft.variants, {
-          sku: '', label: '', price: firstPrice || '', stock: 0
+          sku: '', label: '', price: firstPrice || '', stock: ''
         }])}><Plus size={15}/> {t("Add variant")}</button>
         {estimate && <p className="test-note">{t("Estimated earnings for the first variant before processing fees:")} {money(estimate.earnings, estimate.currency)}.</p>}
           </fieldset>

@@ -18,6 +18,12 @@ Saved app configuration takes precedence over the corresponding environment defa
 
 Updates take effect on the next API request or worker tick, without restarting the app. Disabling a provider or a vendor's acceptance switch prevents new eligible checkouts; historical processing remains available. A running, supervised worker is still required for webhooks, refunds, transfers and reconciliation.
 
+## Verify the cart before listing a product
+
+Enter the actual stock or booking capacity for each variant. For a digital product, upload the download for each variant. From the public store page, use a guest session to add an available listing to the cart and verify its quantity. You can remove the test item from the cart after the check.
+
+Customers can add available items from approved stores while payment onboarding is pending. To accept payment, verify that a supported provider is available in **Host workspace > Payments** and that the store shows charges and payouts enabled in **Vendor workspace > Payments**. Run `npm run test:integration` against local SQL Server after changes to cart or checkout rules.
+
 ### Deployment and credential storage
 
 Before deploying this version, run the migration command against the intended database. Migration 006 adds PaymentConfiguration and VendorPaymentPreferences without changing order or ledger history. Every new local or hosted installation must apply all migrations before the API starts.

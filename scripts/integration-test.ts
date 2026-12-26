@@ -291,6 +291,40 @@ try{
    assert.equal(paid.data.state,'paid');
    assert.deepEqual((await c.call('/cart')).data.items.map((line:any)=>line.variantId),[otherVariant]);
  });
+ await test('Store listings can go in a guest bag before payment setup, subject to available stock',async()=>{
+   const client=new Client();
+   await client.boot();
+   const variantId=first.variants[0].id;
+   const [before]=await query('SELECT stock,reserved,(SELECT COUNT(*) FROM Orders) AS orders FROM ProductVariants WHERE id=@id',{id:variantId});
+   await query('UPDATE Vendors SET paymentEligible=0 WHERE id=@id',{id:first.vendorId});
+   try {
+     const store=await client.call('/stores/'+first.vendorSlug);
+     const listing=store.data.products.find((item:any)=>item.id===first.id);
+     assert.equal(listing.paymentEligible,false);
+     assert(listing.variants.some((variant:any)=>variant.id===variantId&&variant.available>=1));
+     const added=await client.call('/cart/items',{variantId,quantity:1});
+     assert.equal(added.status,200,JSON.stringify(added.data));
+     assert.equal(added.data.items[0].variantId,variantId);
+     assert.equal(added.data.items[0].quantity,1);
+
+     const checkout=await client.call('/checkout/quote',{variantId});
+     assert.equal(checkout.status,400);
+     assert.match(checkout.data.error,/not currently available to buy/);
+     const [after]=await query('SELECT stock,reserved,(SELECT COUNT(*) FROM Orders) AS orders FROM ProductVariants WHERE id=@id',{id:variantId});
+     assert.deepEqual(after,before);
+
+     await query('UPDATE ProductVariants SET stock=reserved WHERE id=@id',{id:variantId});
+     const soldOut=await client.call('/cart/items',{variantId,quantity:1,increment:true});
+     assert.equal(soldOut.status,409);
+     assert.match(soldOut.data.error,/out of stock/);
+     assert.equal((await client.call('/cart')).data.items[0].quantity,1);
+     assert.deepEqual((await client.call('/cart/items',{variantId,quantity:0})).data.items,[]);
+   } finally {
+     await query('UPDATE ProductVariants SET stock=@stock WHERE id=@id',{id:variantId,stock:before.stock});
+     await query('UPDATE Vendors SET paymentEligible=1 WHERE id=@id',{id:first.vendorId});
+   }
+ });
+
  await test('Public demo payments leave inventory, orders and seller notifications untouched',async()=>{
    const c=new Client();await c.boot();
    const variantId=first.variants[0].id;
@@ -304,7 +338,7 @@ try{
    await query('UPDATE Vendors SET paymentEligible=0 WHERE id=@id',{id:first.vendorId});
    try {
      assert.equal((await c.call('/checkout/demo',{variantId})).status,403);
-     assert.equal((await c.call('/cart/items',cartItem)).status,404);
+     assert.equal((await c.call('/cart/items',cartItem)).status,200);
      assert.equal((await vendor.call(control,{enabled:true,currencies:[]})).status,403);
      assert.equal((await admin.call(control,{enabled:true,currencies:[]})).status,200);
      assert.equal((await c.boot()).demoCheckout,true);
